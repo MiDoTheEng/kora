@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Writes the plan of every Short with Gemini (free tier) + Google Search grounding, so names, dates,
+ * Writes the plan of every Short with Gemini (free tier). Google Search grounding is optional (paid keys only), so names, dates,
  * scores and numbers come from real sources. Every plan is checked by the user before a video is made.
  */
 final class Ai {
@@ -32,7 +32,8 @@ final class Ai {
 
     private static final String COMMON =
             "On-screen text fields (names, labels, titles) are short Arabic (player and club names in their usual Arabic spelling). "
-          + "Accuracy is essential: use Google Search, use only facts you are sure of, never invent numbers, quotes or events. "
+          + "Accuracy is essential: use only facts you are sure of (use Google Search if you have it), never invent numbers, quotes or events; "
+          + "if you are not sure of a detail, leave it out or choose something you are sure of. "
           + "No club or competition logos, no betting, no insults, nothing about players' private lives. "
           + "\"title\": an honest YouTube Shorts title in Arabic, at most 70 characters, not clickbait. "
           + "\"description\": 2 to 4 short Arabic lines describing the video; it must say the video is an original animation "
@@ -69,7 +70,7 @@ final class Ai {
             ask = "The attached YouTube video shows the goal (the user's link: " + yt + "; extra words from the user: \""
                 + query.replace(url == null ? "" : url, "").trim() + "\"). Watch it to identify the match and to follow the "
                 + "build-up exactly: who touched the ball, in what order, and where on the pitch. Use the video only as a "
-                + "reference for the facts; confirm names, date and score with Google Search.";
+                + "reference for the facts; read names, minute and score from the video (on-screen graphics, commentary) and your knowledge.";
         } else if (url != null) {
             ask = "The user shared a link to a goal: " + url + " (extra words: \"" + query.replace(url, "").trim()
                 + "\"). Identify which goal it is (search the link and its title), then find its build-up.";
@@ -114,8 +115,10 @@ final class Ai {
 
     static Answer stats(Context c, String query) throws Exception {
         String topic = query.trim().isEmpty()
-                ? "choose it yourself: a football statistics topic people are talking about this week (today is " + today()
+                ? (search(c) ? "choose it yourself: a football statistics topic people are talking about this week (today is " + today()
                   + "), e.g. Premier League scorers, Salah, Champions League, records"
+                  : "choose it yourself: a fascinating football records/statistics topic whose numbers are settled history "
+                  + "(all-time records, finished seasons, World Cups, legends, Salah's records), so the numbers can't be out of date")
                 : query.trim();
         String p = "You prepare an original animated football infographic YouTube Short in Arabic. Topic: \""
           + topic + "\".\nChoose the best \"kind\":\n"
@@ -123,7 +126,7 @@ final class Ai {
           + "- \"versus\": two players or teams compared on 4 to 6 numbers.\n"
           + "- \"numbers\": 3 to 4 striking numbers about one subject.\n"
           + "JSON keys (all kinds): \"kind\"; \"headline\": on-screen title, max 6 words; \"subtitle\": max 8 words; "
-          + "\"as_of\": until when the numbers are counted, e.g. \"حتى 5 ديسمبر 2026\" (use today's date: " + today() + "); "
+          + "\"as_of\": until when the numbers are counted, e.g. \"حتى نهاية موسم 2024/25\" — the date your data is really from, never later; "
           + "\"hook_say\": first spoken sentence that makes viewers stay, max 16 words; "
           + "\"outro_say\": a closing line that invites comments, max 16 words; \"question\": on-screen question for the comments, max 10 words.\n"
           + "For \"ranking\": \"unit\": e.g. هدف; \"items\": ordered from rank 1 (highest) down, each "
@@ -172,10 +175,13 @@ final class Ai {
         if (section.equals("goal")) what = "8 iconic or currently talked-about football goals (all eras, Premier League, Champions League, "
                 + "World Cup, Arab players like Salah) that would make great animated recreations. \"query\" must identify the goal "
                 + "precisely (scorer, match, year).";
-        else if (section.equals("stats")) what = "8 football statistics topics people are talking about this week (today is " + today()
-                + "), plus evergreen records, good for infographic Shorts (rankings, comparisons, striking numbers).";
+        else if (section.equals("stats")) what = search(c)
+                ? "8 football statistics topics people are talking about this week (today is " + today()
+                  + "), plus evergreen records, good for infographic Shorts (rankings, comparisons, striking numbers)."
+                : "8 football statistics topics whose numbers are settled history (all-time records, finished seasons, "
+                  + "World Cups, legends, Arab players' records), good for infographic Shorts (rankings, comparisons, striking numbers).";
         else what = "8 football quiz topics (eras, leagues, Arab players, World Cup, Champions League) that Arab fans would enjoy.";
-        String p = "Suggest " + what + " Use Google Search for anything recent. JSON: {\"ideas\": [{\"label\": short Arabic label max 6 words, "
+        String p = "Suggest " + what + " JSON: {\"ideas\": [{\"label\": short Arabic label max 6 words, "
                 + "\"query\": the Arabic request to give the app}]}. Return ONLY the JSON.";
         return ask(c, p);
     }
@@ -187,6 +193,9 @@ final class Ai {
         return a;
     }
 
+    /** Google Search grounding is not part of the free tier for Gemini 3+ (it answers 429 "limit: 0"). */
+    static boolean search(Context c) { return Prefs.s(c, Prefs.SEARCH).equals("on"); }
+
     static String today() {
         return new java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.US).format(new java.util.Date());
     }
@@ -197,11 +206,13 @@ final class Ai {
 
     /** @param video a public YouTube URL for Gemini to watch, or null */
     static Answer ask(Context c, String prompt, String video) throws Exception {
+        boolean search = search(c);
         try {
-            return askOnce(c, prompt, video, true);
+            return askOnce(c, prompt, video, search);
         } catch (Net.HttpError e) {
-            // some models refuse video + search together: watch the video without search
-            if (video == null || e.code != 400) throw e;
+            // free keys get 429 for search; some models refuse video + search together: go on without search
+            if (!search || (e.code != 429 && e.code != 400 && e.code != 403)) throw e;
+            if (e.code == 429) Prefs.put(c, Prefs.SEARCH, "off");
             return askOnce(c, prompt, video, false);
         }
     }

@@ -174,7 +174,7 @@ public class MainActivity extends Activity {
         String hint, about;
         switch (sec) {
             case "stats":
-                about = "اكتب موضوع أرقام: ترتيب، مقارنة بين لاعبين، أو أرقام مذهلة. كورة بيدوّر على الأرقام الحقيقية ويعمل إنفوجرافيك متحرك بصوت معلق.";
+                about = "اكتب موضوع أرقام: ترتيب، مقارنة بين لاعبين، أو أرقام مذهلة. كورة بيجيب الأرقام ويعمل إنفوجرافيك متحرك بصوت معلق.";
                 hint = "مثال: أكتر 5 هدافين في تاريخ الدوري الإنجليزي\nأو: صلاح ضد هالاند الموسم ده";
                 break;
             case "quiz":
@@ -226,7 +226,15 @@ public class MainActivity extends Activity {
         gap(col, 10);
         if (sec.equals("goal")) {
             LinearLayout auto = row();
-            auto.addView(weight(btn("هدف من آخر جولة\nفي البريميرليج", false, v -> plan("goal", Ai.RECENT))));
+            auto.addView(weight(btn("أحدث أهداف\nالبريميرليج", false, v -> {
+                if (Ai.search(this)) { plan("goal", Ai.RECENT); return; }
+                // free keys can't search the news: pick a goal on YouTube and share it to Kora
+                toast("اختار أي جون، ودوس مشاركة ← Kora");
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://www.youtube.com/results?search_query=Premier+League+goals+this+week")));
+                } catch (Exception ignored) { }
+            })));
             gapH(auto, 8);
             auto.addView(weight(btn("هدف تاريخي\nمشهور", false, v -> plan("goal", Ai.CLASSIC))));
             col.addView(auto);
@@ -356,7 +364,7 @@ public class MainActivity extends Activity {
             }
             col.addView(src);
         } else {
-            col.addView(label("مفيش مصادر رجعت المرة دي — راجع المعلومات بنفسك أو اطلب نسخة تانية.", 13, AMBER));
+            col.addView(label("المعلومات دي من معرفة Gemini من غير بحث — راجع الأسماء والأرقام بسرعة قبل ما تعمل الفيديو، ولو فيه غلطة عدّلها أو اطلب نسخة تانية.", 13, AMBER));
             gap(col, 8);
         }
 
@@ -700,6 +708,9 @@ public class MainActivity extends Activity {
 
         LinearLayout adv = card();
         adv.addView(label("متقدم", 15, ACC, head));
+        adv.addView(label("بحث جوجل (للمفاتيح المدفوعة بس — المجاني بيرفضه)", 13, MUTE));
+        Spinner search = spinner(new String[]{"مقفول", "شغال"}, Ai.search(this) ? "شغال" : "مقفول");
+        adv.addView(search);
         adv.addView(label("موديل النصوص", 13, MUTE));
         EditText tm = plain(Prefs.DEF_TEXT_MODEL, Prefs.s(this, Prefs.GEM_TEXT_MODEL));
         adv.addView(tm);
@@ -709,6 +720,7 @@ public class MainActivity extends Activity {
         col.addView(adv);
         col.addView(btn("حفظ", true, x -> {
             saveSettings(key, handle, music, tm, vm);
+            Prefs.put(this, Prefs.SEARCH, search.getSelectedItemPosition() == 1 ? "on" : "off");
             saveVoice(eng, engineIds, dial, voice, speed, azKey, azRegion, azVoice);
             toast("اتحفظ");
             showHome();
@@ -747,7 +759,7 @@ public class MainActivity extends Activity {
         t.setGravity(Gravity.CENTER);
         col.addView(t);
         gap(col, 8);
-        TextView t2 = label("بيدوّر في جوجل عشان المعلومات تبقى صح — ممكن ياخد دقيقة.", 13, MUTE);
+        TextView t2 = label("ممكن ياخد دقيقة.", 13, MUTE);
         t2.setGravity(Gravity.CENTER);
         col.addView(t2);
     }
@@ -948,8 +960,9 @@ public class MainActivity extends Activity {
                 title = "سيرفرات جوجل مضغوطة دلوقتي";
                 msg = "المشكلة مش عندك. كورة جرّب كذا مرة وكذا موديل. استنى دقيقة وجرّب تاني.";
             } else if (code == 429) {
-                title = "وصلت للحد المجاني مؤقتًا";
-                msg = "مفتاح Gemini وصل للحد بتاعه دلوقتي. استنى شوية وجرّب تاني (الحد بيتجدد كل يوم).";
+                title = "وصلت للحد المجاني";
+                msg = "Gemini رفض الطلب لأن الحد المجاني خلص (بيتجدد كل يوم الساعة 12 الضهر بتوقيتك). "
+                    + "لو الصوت هو اللي خلص، اختار Azure أو صوت الموبايل من الإعدادات.\n\nرسالة جوجل:\n" + msg;
             } else if (code == 401 || code == 403) {
                 title = "المفتاح مش مقبول";
                 msg = "افتح الإعدادات وحط المفتاح تاني.\n\n(" + msg + ")";

@@ -214,7 +214,8 @@ public class MainActivity extends Activity {
             ideas.setText("بدوّر على أفكار…");
             ex.submit(() -> {
                 try {
-                    Ai.Answer a = Ai.ideas(this, sec);
+                    Ai.Answer a = Ai.ideas(this, sec, seen(sec));
+                    remember(sec, a.json.optJSONArray("ideas"));
                     ui.post(() -> { ideas.setVisibility(View.GONE); showIdeas(ideasBox, a.json, in); });
                 } catch (Throwable e) {
                     ui.post(() -> { ideas.setEnabled(true); ideas.setText("اقترح عليّا أفكار"); error(e); });
@@ -295,6 +296,28 @@ public class MainActivity extends Activity {
 
     // ================================================================== plan + review
 
+    /** Ideas already shown for a section (newest last, up to 80), so suggestions don't repeat. */
+    private List<String> seen(String sec) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(Prefs.s(this, "seen_" + sec, "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.optString(i));
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private void remember(String sec, JSONArray ideas) {
+        if (ideas == null) return;
+        List<String> s = seen(sec);
+        for (int i = 0; i < ideas.length(); i++) {
+            JSONObject o = ideas.optJSONObject(i);
+            if (o != null) s.add(o.optString("label"));
+        }
+        JSONArray out = new JSONArray();
+        for (int i = Math.max(0, s.size() - 80); i < s.size(); i++) out.put(s.get(i));
+        Prefs.put(this, "seen_" + sec, out.toString());
+    }
+
     /** Goals already made (and the one on screen), so Kora's own picks never repeat. */
     private List<String> madeGoals() {
         List<String> out = new ArrayList<>();
@@ -305,6 +328,7 @@ public class MainActivity extends Activity {
             if (sc != null && "goal".equals(sc.optString("kind"))) out.add(goalName(sc.optJSONObject("data")));
         }
         if (script != null && "goal".equals(script.kind)) out.add(goalName(script.data));
+        out.addAll(seen("goalpick"));
         return out;
     }
 
@@ -325,6 +349,10 @@ public class MainActivity extends Activity {
             try {
                 Ai.Answer a = sec.equals("goal") ? Ai.goal(this, q, avoid) : sec.equals("stats") ? Ai.stats(this, q) : Ai.quiz(this, qt, q);
                 Script s = Script.build(sec, qt, q, a);
+                if (sec.equals("goal") && (q.isEmpty() || q.startsWith("::"))) {
+                    JSONArray one = new JSONArray().put(new JSONObject().put("label", goalName(s.data)));
+                    remember("goalpick", one);
+                }
                 ui.post(() -> { getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); script = s; showReview(); });
             } catch (Throwable e) {
                 ui.post(() -> { showHome(); error(e); });

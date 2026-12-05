@@ -75,9 +75,10 @@ final class Ai {
             ask = "The user shared a link to a goal: " + url + " (extra words: \"" + query.replace(url, "").trim()
                 + "\"). Identify which goal it is (search the link and its title), then find its build-up.";
         } else if (query.trim().isEmpty() || query.equals(CLASSIC)) {
-            ask = "Choose the goal yourself: one famous, much-loved goal (any era; Premier League, Champions League, "
-                + "World Cup, Arab players like Salah are great) with a beautiful build-up of 3+ touches that fans remember. "
-                + "Vary clubs and eras.";
+            String[] pool = FOCUS[0];
+            String theme = pool[1 + new java.util.Random().nextInt(pool.length - 1)];
+            ask = "Choose the goal yourself: one real, much-loved goal with a beautiful build-up of 3+ touches that fans remember, "
+                + "from this theme: " + theme + ".";
         } else if (query.equals(RECENT)) {
             ask = "Choose the goal yourself: the best team goal (nice build-up, 3+ touches) from the most recent Premier League "
                 + "matchweek (today is " + today() + "). Search the latest results and match reports to find it.";
@@ -126,8 +127,9 @@ final class Ai {
         String topic = query.trim().isEmpty()
                 ? (search(c) ? "choose it yourself: a football statistics topic people are talking about this week (today is " + today()
                   + "), e.g. Premier League scorers, Salah, Champions League, records"
-                  : "choose it yourself: a fascinating football records/statistics topic whose numbers are settled history "
-                  + "(all-time records, finished seasons, World Cups, legends, Salah's records), so the numbers can't be out of date")
+                  : "choose it yourself: a fascinating football records/statistics topic about "
+                  + FOCUS[1][1 + new java.util.Random().nextInt(FOCUS[1].length - 1)]
+                  + ", whose numbers are settled history, so they can't be out of date")
                 : query.trim();
         String p = "You prepare an original animated football infographic YouTube Short in Arabic. Topic: \""
           + topic + "\".\nChoose the best \"kind\":\n"
@@ -153,7 +155,9 @@ final class Ai {
     }
 
     static Answer quiz(Context c, String type, String query) throws Exception {
-        String topic = query.trim().isEmpty() ? "any famous football players/clubs/moments (mix eras)" : query.trim();
+        String topic = query.trim().isEmpty()
+                ? FOCUS[2][1 + new java.util.Random().nextInt(FOCUS[2].length - 1)] + " (pick something fresh, not the most obvious answer)"
+                : query.trim();
         String p = "You prepare an original football quiz YouTube Short in Arabic. Topic: \"" + topic + "\".\n";
         if (type.equals("career")) {
             p += "Quiz type: guess the player from his career path. Choose one well-known player who fits the topic "
@@ -179,20 +183,44 @@ final class Ai {
         return ask(c, p);
     }
 
-    static Answer ideas(Context c, String section) throws Exception {
+    /** Angles picked at random each time, so suggestions never come out the same. */
+    private static final String[][] FOCUS = {
+        {"goal", "Premier League goals from the 1990s", "Premier League goals from the 2000s", "Premier League goals from the 2010s",
+            "Premier League goals from the 2020s", "Champions League knockout goals", "Champions League finals",
+            "World Cup goals (any edition)", "European Championship goals", "Africa Cup of Nations goals",
+            "goals by Arab players in Europe", "Mohamed Salah's best goals", "La Liga classics", "Serie A classics",
+            "Bundesliga team goals", "last-minute winners", "solo dribble goals", "counter-attack goals", "volleys and bicycle kicks",
+            "headers from crosses", "long-range screamers", "tiki-taka team goals with many passes", "derby goals",
+            "goals by defenders", "Copa America goals", "Asian Cup goals", "Arab Cup goals", "Egyptian national team goals"},
+        {"stats", "all-time scorers in one league", "assist records", "goalkeeper records", "fastest records", "youngest/oldest records",
+            "World Cup records", "Champions League records", "transfer fee records", "Arab players' records in Europe",
+            "Salah's numbers", "unbeaten runs and streaks", "biggest wins in history", "a head-to-head of two legends",
+            "a head-to-head of two clubs' trophies", "African Cup of Nations records", "managers' records", "penalty records",
+            "hat-trick records", "clean-sheet records", "points records in a season"},
+        {"quiz", "1990s players", "2000s players", "2010s players", "current stars", "Arab players", "African players",
+            "World Cup history", "Champions League finals", "Premier League legends", "La Liga legends", "Serie A legends",
+            "goalkeepers", "managers", "transfers", "kits and numbers", "stadiums", "records", "Egyptian football", "derbies"}};
+
+    static Answer ideas(Context c, String section, List<String> seen) throws Exception {
+        java.util.Random r = new java.util.Random();
+        String[] pool = section.equals("goal") ? FOCUS[0] : section.equals("stats") ? FOCUS[1] : FOCUS[2];
+        java.util.List<String> picks = new java.util.ArrayList<>(java.util.Arrays.asList(pool).subList(1, pool.length));
+        java.util.Collections.shuffle(picks, r);
+        String focus = picks.get(0) + "; " + picks.get(1) + "; " + picks.get(2);
         String what;
-        if (section.equals("goal")) what = "8 iconic or currently talked-about football goals (all eras, Premier League, Champions League, "
-                + "World Cup, Arab players like Salah) that would make great animated recreations. \"query\" must identify the goal "
-                + "precisely (scorer, match, year).";
-        else if (section.equals("stats")) what = search(c)
-                ? "8 football statistics topics people are talking about this week (today is " + today()
-                  + "), plus evergreen records, good for infographic Shorts (rankings, comparisons, striking numbers)."
-                : "8 football statistics topics whose numbers are settled history (all-time records, finished seasons, "
-                  + "World Cups, legends, Arab players' records), good for infographic Shorts (rankings, comparisons, striking numbers).";
-        else what = "8 football quiz topics (eras, leagues, Arab players, World Cup, Champions League) that Arab fans would enjoy.";
-        String p = "Suggest " + what + " JSON: {\"ideas\": [{\"label\": short Arabic label max 6 words, "
-                + "\"query\": the Arabic request to give the app}]}. Return ONLY the JSON.";
-        return ask(c, p);
+        if (section.equals("goal")) what = "8 real football goals that would make great animated recreations, mostly from these themes: "
+                + focus + ". Mix well-known and less obvious ones; vary clubs, countries and eras. \"query\" must identify the goal "
+                + "precisely (scorer, match, competition, year).";
+        else if (section.equals("stats")) what = "8 football statistics topics for infographic Shorts (rankings, comparisons, striking numbers), "
+                + "mostly from these themes: " + focus + (search(c) ? "; plus topics people talk about this week (today is " + today() + ")."
+                : ". Only topics whose numbers are settled history.");
+        else what = "8 football quiz topics Arab fans would enjoy, mostly from these themes: " + focus + ".";
+        String p = "Suggest " + what;
+        if (seen != null && !seen.isEmpty())
+            p += " Do NOT repeat or rephrase any of these, already suggested before: " + String.join(" | ", seen) + ".";
+        p += " JSON: {\"ideas\": [{\"label\": short Arabic label max 6 words, \"query\": the Arabic request to give the app}]}. "
+           + "Return ONLY the JSON.";
+        return ask(c, p, null, 1.0);
     }
 
     private static JSONArray parts(String prompt, String video) throws Exception {
@@ -213,29 +241,31 @@ final class Ai {
 
     // ------------------------------------------------------------------ call
 
-    static Answer ask(Context c, String prompt) throws Exception { return ask(c, prompt, null); }
+    static Answer ask(Context c, String prompt) throws Exception { return ask(c, prompt, null, 0.6); }
+
+    static Answer ask(Context c, String prompt, String video) throws Exception { return ask(c, prompt, video, 0.6); }
 
     /** @param video a public YouTube URL for Gemini to watch, or null */
-    static Answer ask(Context c, String prompt, String video) throws Exception {
+    static Answer ask(Context c, String prompt, String video, double temp) throws Exception {
         boolean search = search(c);
         try {
-            return askOnce(c, prompt, video, search);
+            return askOnce(c, prompt, video, search, temp);
         } catch (Net.HttpError e) {
             // free keys get 429 for search; some models refuse video + search together: go on without search
             if (!search || (e.code != 429 && e.code != 400 && e.code != 403)) throw e;
             if (e.code == 429) Prefs.put(c, Prefs.SEARCH, "off");
-            return askOnce(c, prompt, video, false);
+            return askOnce(c, prompt, video, false, temp);
         }
     }
 
-    private static Answer askOnce(Context c, String prompt, String video, boolean search) throws Exception {
+    private static Answer askOnce(Context c, String prompt, String video, boolean search, double temp) throws Exception {
         String key = Prefs.s(c, Prefs.GEM_KEY);
         if (key.isEmpty()) throw new Exception("Add your Gemini API key in Settings first (free from aistudio.google.com).");
         JSONObject req = new JSONObject()
             .put("contents", new JSONArray().put(new JSONObject()
                 .put("role", "user")
                 .put("parts", parts(prompt, video))))
-            .put("generationConfig", new JSONObject().put("temperature", 0.6));
+            .put("generationConfig", new JSONObject().put("temperature", temp));
         if (search) req.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
 
         Map<String, String> h = new HashMap<>();

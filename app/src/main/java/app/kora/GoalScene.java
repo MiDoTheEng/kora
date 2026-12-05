@@ -34,6 +34,7 @@ final class GoalScene extends Scene {
         String player, action, moveName = "";
         int number;
         float fx, fy, tx, ty;
+        float ts = -1;               // seconds into the source video (when Gemini watched one)
         double moveStart, moveEnd;   // seconds
     }
 
@@ -60,6 +61,19 @@ final class GoalScene extends Scene {
     /** Anime look: cut-in panels, speed lines, a charged-up special shot, impact frames. Our own style, no characters. */
     final boolean anime;
     private final String shotName;
+
+    // ---- 3D
+    final boolean use3d = true;
+    private R3 r3;
+    private int[] tex;
+    private final int[] texSize = new int[2];
+    private android.graphics.Bitmap frame3d;
+    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final int keeperCol;
+    /** Movement of the defenders and keeper during the move (from the video or Gemini's description). */
+    private final List<float[]> defKeys = new ArrayList<>();   // {sx, sy, ex, ey}
+    private float[] keeperKey;                                   // {sx, sy, ex, ey}
+    private int keeperDive;                                      // -1 towards y=0, +1 towards y=68, 0 none
 
     GoalScene(Context ctx, Script s, Draw d, String handle, long seed) {
         super(ctx, s, d, handle, seed);
@@ -94,6 +108,7 @@ final class GoalScene extends Scene {
             x.number = o.optInt("number", 0);
             x.action = o.optString("action", "pass").toLowerCase();
             x.moveName = o.optString("move_name", "").trim();
+            x.ts = (float) o.optDouble("t", -1);
             JSONArray f = o.optJSONArray("from"), to = o.optJSONArray("to");
             x.fx = cl(f == null ? 50 : (float) f.optDouble(0, 50), 0, PL);
             x.fy = cl(f == null ? 34 : (float) f.optDouble(1, 34), 0, PW);
@@ -117,14 +132,37 @@ final class GoalScene extends Scene {
         String gs = Prefs.s(ctx, Prefs.GOAL_STYLE);
         anime = gs.equals("anime") || (gs.equals("mix") && rnd.nextBoolean());
         shotName = j.optString("shot_name", "").trim();
+        JSONArray dk = j.optJSONArray("defenders");
+        if (dk != null) for (int i = 0; i < dk.length() && defKeys.size() < 6; i++) {
+            JSONObject o = dk.optJSONObject(i);
+            float[] k = o == null ? null : keyOf(o);
+            if (k != null) defKeys.add(k);
+        }
+        JSONObject kp = j.optJSONObject("keeper");
+        if (kp != null) {
+            keeperKey = keyOf(kp);
+            String dv = kp.optString("dive", "none");
+            keeperDive = dv.contains("y0") ? -1 : dv.contains("68") ? 1 : 0;
+        }
+        int[] gkc = {0xFF2E7D32, 0xFFFFD600, 0xFFFF6D00, 0xFF7B1FA2, 0xFF111111};
+        int kc = gkc[0];
+        for (int g : gkc) if (Draw.dist(g, home.color) > 120 && Draw.dist(g, away.color) > 120) { kc = g; break; }
+        keeperCol = kc;
         tactical = !anime && rnd.nextInt(3) == 0;
-        if (anime) { grass1 = 0xFF34A853; grass2 = 0xFF3DBA5E; lineCol = 0xFFFFFFFF; }
+        if (anime || use3d) { grass1 = 0xFF34A853; grass2 = 0xFF3DBA5E; lineCol = 0xFFFFFFFF; }
         else if (tactical) { grass1 = 0xFF0E1A2B; grass2 = 0xFF112035; lineCol = Draw.mix(accent, 0xFFFFFFFF, 0.3f); }
         else {
             int[][] g = {{0xFF2E7D32, 0xFF338A37}, {0xFF2B6E2F, 0xFF317A35}, {0xFF3B8A3E, 0xFF429845}};
             int[] gg = g[rnd.nextInt(g.length)];
             grass1 = gg[0]; grass2 = gg[1]; lineCol = 0xEEFFFFFF;
         }
+    }
+
+    private static float[] keyOf(JSONObject o) {
+        JSONArray a = o.optJSONArray("start"), b = o.optJSONArray("end");
+        if (a == null || b == null) return null;
+        return new float[]{cl((float) a.optDouble(0, 90), 0, PL), cl((float) a.optDouble(1, 34), 0, PW),
+                cl((float) b.optDouble(0, 95), 0, PL), cl((float) b.optDouble(1, 34), 0, PW)};
     }
 
     private static void team(Team t, JSONObject o, String code, int c1, int c2) {
@@ -162,6 +200,8 @@ final class GoalScene extends Scene {
                             default: speed = 21;
                         }
                         double nat = Math.max(0.65, dist / speed * 1.25);
+                        if (x.ts >= 0 && b.ref + 1 < steps.size() && steps.get(b.ref + 1).ts > x.ts)
+                            nat = Math.max(0.35, Math.min(3.5, steps.get(b.ref + 1).ts - x.ts));   // real timing from the video
                         double len = b.end - b.start;
                         x.moveStart = b.start + (anime ? Math.min(0.8, len * 0.35) : 0.12);
                         x.moveEnd = x.moveStart + Math.min(nat, Math.max(0.5, b.end - x.moveStart - 0.1));
@@ -291,6 +331,11 @@ final class GoalScene extends Scene {
         updatePlayers(t, bp, bi);
         updateCamera(t, bp, bi);
 
+        if (use3d) {
+            render3d(c, t, bi, bp);
+            if (anime) ballTrail(c, t);
+            nameTags(c, t, bi);
+        } else {
         // stadium background
         p.setShader(new LinearGradient(0, 0, 0, H, 0xFF05080A, tactical ? 0xFF0A1220 : 0xFF0B1A10, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, W, H, p);
@@ -327,6 +372,7 @@ final class GoalScene extends Scene {
         if (anime) ballTrail(c, t);
         drawBall(c, bp);
         goalFrame(c, t, true);
+        }
 
         if (anime) animeAction(c, t, b, bp);
         hud(c, t, bi);
@@ -340,6 +386,11 @@ final class GoalScene extends Scene {
     private float wd() { return Math.min(84, camL * 0.72f); }
 
     private float[] scr(float x, float y) {
+        if (use3d && r3 != null) {
+            float[] q = r3.project(x, y, 0);
+            float k = (float) W / r3.w;
+            return new float[]{q[0] * k, q[1] * k};
+        }
         float[] pt = {y, x};
         m.mapPoints(pt);
         return pt;
@@ -494,7 +545,18 @@ final class GoalScene extends Scene {
             double dd = Math.hypot(target[i][0] - bx, target[i][1] - by);
             if (dd < nd) { nd = dd; near = i; }
         }
-        if (near > 0 && !celebrating) target[near] = new float[]{bx + 2.4f, by + (by < PW / 2 ? 1.2f : -1.2f)};
+        // what the video / description says: the defenders and keeper move from start to end during the move
+        float u = moveProgress(t);
+        for (int i = 0; i < defKeys.size() && i < 10; i++) {
+            float[] k = defKeys.get(i);
+            target[1 + i] = new float[]{k[0] + (k[2] - k[0]) * u, k[1] + (k[3] - k[1]) * u};
+        }
+        if (keeperKey != null) {
+            target[0] = new float[]{keeperKey[0] + (keeperKey[2] - keeperKey[0]) * u, keeperKey[1] + (keeperKey[3] - keeperKey[1]) * u};
+            float dv = diveProgress(t);
+            if (dv > 0) target[0][1] += keeperDive * 2.4f * dv;
+        }
+        if (near > 0 && near > defKeys.size() && !celebrating) target[near] = new float[]{bx + 2.4f, by + (by < PW / 2 ? 1.2f : -1.2f)};
         // team-mates not in the move
         float[][] mt = new float[10][];
         float cx = bx - 10, cy = PW / 2 + (by - PW / 2) * 0.35f;
@@ -504,7 +566,7 @@ final class GoalScene extends Scene {
             float[] sp = posOf(steps.get(steps.size() - 1).player, t);
             if (sp != null) for (int i = 4; i < 10; i++) mt[i] = new float[]{sp[0] - 3 - i % 3, sp[1] + (i % 2 == 0 ? -3 : 3)};
         }
-        float rate = placed ? 0.07f : 1f;
+        float rate = placed ? (defKeys.isEmpty() ? 0.07f : 0.16f) : 1f;
         if (celebrating) rate *= 0.6f;
         for (int i = 0; i < 11; i++) {
             defPos[i][0] += (target[i][0] - defPos[i][0]) * rate;
@@ -522,7 +584,7 @@ final class GoalScene extends Scene {
     }
 
     /** Per-player animation state: last position, running phase, facing. */
-    private static final class Anim { float x = Float.NaN, y, phase, face = 1, speed; int skin, hair, hairStyle; }
+    private static final class Anim { float x = Float.NaN, y, phase, face = 1, speed, yaw; int skin, hair, hairStyle; }
 
     private final HashMap<String, Anim> anims = new HashMap<>();
     private static final int[] SKINS = {0xFFF1C27D, 0xFFE0AC69, 0xFFC68642, 0xFF8D5524, 0xFFFFDBAC, 0xFF6B4226};
@@ -988,6 +1050,201 @@ final class GoalScene extends Scene {
         p.setColor(Draw.alpha(skin, dim));
         c.drawLine(ex, ey, hx, hy, p);
         p.setStyle(Paint.Style.FILL);
+    }
+
+    // ================================================================== 3D
+
+    /** 0 → 1 over the whole move (first touch → ball in the net), eased. */
+    private float moveProgress(double t) {
+        if (steps.isEmpty()) return 0;
+        double a = steps.get(0).moveStart, b = steps.get(steps.size() - 1).moveEnd;
+        return Draw.inOut((t - a) / Math.max(0.1, b - a));
+    }
+
+    /** 0 → 1 while the keeper dives (from just after the shot is struck). */
+    private float diveProgress(double t) {
+        if (keeperDive == 0 || steps.isEmpty()) return 0;
+        Step last = steps.get(steps.size() - 1);
+        double a = last.moveStart + (last.moveEnd - last.moveStart) * 0.25;
+        return Draw.outCubic((t - a) / 0.55);
+    }
+
+    private void render3d(Canvas c, double t, int bi, float[] bp) {
+        if (r3 == null) {
+            r3 = new R3(720, 1280);
+            tex = Model3D.pitchTexture(16, grass1, grass2, 0xFF1D5E30, lineCol, texSize);
+            frame3d = android.graphics.Bitmap.createBitmap(720, 1280, android.graphics.Bitmap.Config.ARGB_8888);
+        }
+        Script.Beat b = beat(bi);
+        // camera: behind the attack, low and close like a sports anime; higher for the replay
+        boolean wide = b.role.equals("replay") || b.role.equals("outro");
+        float dist = camL * (wide ? 0.5f : 0.34f), height = camL * (wide ? 0.42f : 0.13f) + 2.2f;
+        float ex = camX - dist, ey = camY + (camY - PW / 2) * 0.12f, ez = height;
+        float tx = camX + camL * 0.1f, ty = camY, tz = 0.6f;
+        if (b.role.equals("goal")) {   // swing round to look into the net from the side of the shot
+            double since = t - b.start;
+            float u = Draw.inOut(since / 1.6);
+            float side = (steps.isEmpty() || steps.get(steps.size() - 1).fy < PW / 2) ? -1 : 1;
+            ex = PL - 15 + 6 * u; ey = PW / 2 + side * (6 + 10 * u); ez = 3.2f - 1.2f * u;
+            tx = PL; ty = PW / 2; tz = 1.2f;
+            if (since < 0.7) {   // shake
+                float amp = (float) (0.5 * (1 - since / 0.7));
+                ex += (float) Math.sin(since * 70) * amp;
+                ez += (float) Math.cos(since * 53) * amp;
+            }
+        }
+        r3.lookAt(ex, ey, ez, tx, ty, tz, 52);
+        r3.ground(tex, texSize[0], texSize[1], -10, -10, 16, 0xFF0A1428, 0xFF3A5E91, 0xFF151C2B, seed);
+        // move trails painted on the grass
+        trails3d(t, bi);
+        float bulge = 0;
+        if (goalBeat >= 0) {
+            double since = t - s.beats.get(goalBeat).start;
+            if (since > 0 && since < 1.2) bulge = (float) (1.3 * Math.sin(Math.min(1, since / 0.12) * Math.PI / 2) * Math.exp(-since * 3));
+        }
+        Model3D.boards(r3, accent);
+        Model3D.goal(r3, PL, 1, bulge);
+        Model3D.goal(r3, 0, -1, 0);
+        players3d(t, bp, bi);
+        float spin = (float) (t * 9);
+        Model3D.ball(r3, bp[0], bp[1], 0.22f + bp[2], 0.22f, spin);
+        frame3d.setPixels(r3.color, 0, 720, 0, 0, 720, 1280);
+        c.drawBitmap(frame3d, null, new RectF(0, 0, W, H), bmpPaint);
+        if (wide && b.role.equals("replay")) {   // darken a little so the move's path stands out
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x55000000);
+            c.drawRect(0, 0, W, H, p);
+        }
+    }
+
+    private void trails3d(double t, int bi) {
+        boolean replay = replayBeat >= 0 && bi >= replayBeat;
+        double rs = replay ? s.beats.get(replayBeat).start : 0;
+        int col = replay ? accent : Draw.mix(accent, 0xFFFFFFFF, 0.25f);
+        for (int i = 0; i < steps.size(); i++) {
+            Step x = steps.get(i);
+            float u = replay ? Draw.prog(t, rs + 0.3 + i * 0.45, rs + 0.8 + i * 0.45)
+                    : Draw.clamp((t - x.moveStart) / Math.max(1e-3, x.moveEnd - x.moveStart));
+            if (u <= 0) continue;
+            float ex2 = x.fx + (x.tx - x.fx) * u, ey2 = x.fy + (x.ty - x.fy) * u;
+            int seg = 12;
+            for (int k = 0; k < seg; k++) {
+                if (x.action.equals("carry") || x.action.equals("dribble") || k % 2 == 0) {
+                    float a0 = (float) k / seg, a1 = (float) (k + 1) / seg;
+                    Model3D.thinLine(r3, x.fx + (ex2 - x.fx) * a0, x.fy + (ey2 - x.fy) * a0, 0.03f,
+                            x.fx + (ex2 - x.fx) * a1, x.fy + (ey2 - x.fy) * a1, 0.03f, col);
+                }
+            }
+        }
+    }
+
+    private static final class P3 { float x, y; String key, name; int kind; boolean attacker, gk, hl; int number; }
+
+    private final List<P3> lastPlayers = new ArrayList<>();
+
+    private void players3d(double t, float[] bp, int bi) {
+        boolean replay = replayBeat >= 0 && bi >= replayBeat;
+        Script.Beat b = beat(bi);
+        int cur = b.role.equals("step") ? b.ref : -1;
+        String carrier = cur >= 0 && cur < steps.size() ? steps.get(cur).player : "";
+        String receiver = cur >= 0 && cur + 1 < steps.size() ? steps.get(cur + 1).player : "";
+        boolean scored = goalBeat >= 0 && t >= s.beats.get(goalBeat).start;
+        String scorerName = steps.isEmpty() ? "" : steps.get(steps.size() - 1).player;
+        List<P3> ps = new ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            P3 q = new P3(); q.x = defPos[i][0]; q.y = defPos[i][1]; q.key = "d" + i; q.gk = i == 0; ps.add(q);
+        }
+        for (int i = 0; i < 10 - Math.min(10, named.size()); i++) {
+            P3 q = new P3(); q.x = matePos[i][0]; q.y = matePos[i][1]; q.key = "m" + i; q.attacker = true; ps.add(q);
+        }
+        P3 gk = new P3(); gk.x = 4; gk.y = PW / 2 + (bp[1] - PW / 2) * 0.1f; gk.key = "gk"; gk.gk = true; gk.attacker = true; ps.add(gk);
+        for (String n : named) {
+            float[] pp = posOf(n, t);
+            if (pp == null) continue;
+            P3 q = new P3(); q.x = pp[0]; q.y = pp[1]; q.key = "n:" + n; q.name = n; q.attacker = true;
+            q.hl = n.equals(carrier) || n.equals(receiver) || (b.role.equals("goal") && n.equals(scorerName));
+            for (Step x : steps) if (x.player.equals(n) && x.number > 0) q.number = x.number;
+            ps.add(q);
+        }
+        lastPlayers.clear();
+        lastPlayers.addAll(ps);
+        float S = 1.22f;
+        for (P3 q : ps) {
+            if (Math.hypot(q.x - r3.ex, q.y - r3.ey) < 3.2) continue;   // too close to the lens
+            float[] on = r3.project(q.x, q.y, 1);
+            boolean visible = on[2] > 0 && on[0] > -160 && on[0] < r3.w + 160 && on[1] > -200 && on[1] < r3.h + 400;
+            Anim an = anims.get(q.key);
+            if (an == null) {
+                an = new Anim();
+                Random ar = new Random(q.key.hashCode() * 31L + seed);
+                an.skin = SKINS[ar.nextInt(SKINS.length)];
+                an.hair = HAIRS[ar.nextInt(HAIRS.length)];
+                an.phase = ar.nextFloat() * 6f;
+                an.yaw = q.attacker ? 0 : (float) Math.PI;
+                anims.put(q.key, an);
+            }
+            float v = 0, mvx = 0, mvy = 0;
+            if (!Float.isNaN(an.x)) { mvx = q.x - an.x; mvy = q.y - an.y; v = (float) Math.hypot(mvx, mvy) * Producer.FPS; }
+            an.speed += (v - an.speed) * 0.25f;
+            an.phase += Math.min(9, an.speed) * 0.095f;
+            an.x = q.x; an.y = q.y;
+            // facing: where he runs, or the ball when standing
+            float want = v > 0.8f ? (float) Math.atan2(mvy, mvx) : (float) Math.atan2(bp[1] - q.y, bp[0] - q.x);
+            float dyaw = (float) Math.atan2(Math.sin(want - an.yaw), Math.cos(want - an.yaw));
+            an.yaw += dyaw * 0.18f;
+            // pose
+            int kind = Model3D.RUN;
+            float k = 0;
+            if (q.name != null) for (Step x : steps) {
+                if (!x.player.equals(q.name)) continue;
+                double a = x.moveStart - 0.22, e = x.moveStart + 0.2;
+                if (t >= a && t <= e) { kind = x.action.equals("header") ? Model3D.HEADER : Model3D.KICK; k = (float) ((t - a) / (e - a)); }
+            }
+            if (scored && q.attacker && !q.gk && (scorerName.equals(q.name) || q.name == null)) kind = Model3D.CELEBRATE;
+            if (q.gk && kind == Model3D.RUN && an.speed < 2.5f) kind = q.attacker ? Model3D.IDLE : Model3D.KEEPER;
+            if (q.gk && !q.attacker && diveProgress(t) > 0) {
+                kind = keeperDive < 0 ? Model3D.DIVE_L : Model3D.DIVE_R;
+                k = diveProgress(t);
+            }
+            if (kind == Model3D.RUN && an.speed < 0.4f) kind = Model3D.IDLE;
+            int shirt = q.gk ? (q.attacker ? Draw.mix(att.color, 0xFF222222, 0.5f) : keeperCol) : (q.attacker ? att.color : def.color);
+            int trim = q.attacker ? att.color2 : def.color2;
+            int shorts = q.gk ? 0xFF1A1A1A : trim;
+            int[] cols = {an.skin, shirt, shorts, shirt, 0xFF111111, an.hair, 0xFFFFFFFF, 0xFF101010, trim};
+            if (replay) for (int i = 0; i < cols.length; i++) cols[i] = R3.scale(cols[i], 0.7f);
+            if (visible)
+                Model3D.footballer(r3, q.x, q.y, an.yaw, S * (q.hl ? 1.06f : 1f), Model3D.pose(kind, an.phase, an.speed, k), cols);
+        }
+    }
+
+    /** Names above the players involved right now. */
+    private void nameTags(Canvas c, double t, int bi) {
+        boolean replay = replayBeat >= 0 && bi >= replayBeat;
+        if (replay) return;
+        float kk = (float) W / r3.w;
+        for (P3 q : lastPlayers) {
+            if (q.name == null || !q.hl) continue;
+            float[] hp = r3.project(q.x, q.y, 2.75f);
+            if (hp[2] <= 0) continue;
+            float hx = hp[0] * kk, hy = hp[1] * kk;
+            if (hx < -100 || hx > W + 100 || hy < 0 || hy > H) continue;
+            float tw = Math.min(560, 70 + q.name.length() * 22);
+            float ty = hy - 40;
+            float nx = cl(hx, tw / 2 + 10, W - tw / 2 - 10);
+            Draw.pill(c, p, nx, ty, tw, 58, 0xE6000000);
+            p.setColor(accent);
+            c.drawRect(nx - tw / 2 + 18, ty + 22, nx + tw / 2 - 18, ty + 26, p);
+            float ns = d.fit(q.name, (int) tw - 24, 34, 20, d.body, 1);
+            d.text(c, q.name, nx, ty - ns * 0.68f, (int) tw - 24, ns, d.body, 0xFFFFFFFF, 1f, false, Layout.Alignment.ALIGN_CENTER);
+            // little arrow down to the player
+            Path ar = new Path();
+            ar.moveTo(hx - 12, ty + 29);
+            ar.lineTo(hx + 12, ty + 29);
+            ar.lineTo(hx, ty + 45);
+            ar.close();
+            p.setColor(0xE6000000);
+            c.drawPath(ar, p);
+        }
     }
 
     private void drawBall(Canvas c, float[] bp) {

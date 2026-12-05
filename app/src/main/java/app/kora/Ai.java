@@ -104,8 +104,13 @@ final class Ai {
           + "\"steps\": array; each {\"player\": Arabic name, \"number\": shirt number or 0, "
           + "\"action\": one of carry, dribble, pass, through_ball, cross, shot, header, "
           + "\"from\": [x,y] where the player has the ball, \"to\": [x,y] where the ball goes (for shot/header: [105, y between 30.5 and 37.5]), "
-          + "\"say\": commentary for this step, max 12 words}. The LAST step must be the shot or header that scores. "
+          + "\"say\": commentary for this step, max 12 words, "
+          + "\"move_name\": a dramatic anime-style Arabic name for this touch, max 3 words (e.g. البينية الخاطفة)}. "
+          + "The LAST step must be the shot or header that scores. "
           + "Consecutive steps connect: the next step's \"from\" is near the previous step's \"to\".\n"
+          + "\"shot_name\": an epic anime-style Arabic name for the finishing shot, max 3 words (e.g. صاروخ الصاعقة).\n"
+          + (anime(c) ? "Write all \"say\" lines like a dramatic sports-anime narrator: epic build-up, tension, short punchy "
+              + "sentences, maybe a player's inner thought in quotes (e.g. \"لازم أسجل!\").\n" : "")
           + "\"goal_call\": the commentator's goal shout + scorer name, max 8 words (e.g. جووووول! أجويرو!).\n"
           + "\"fact_say\": an interesting true fact about this goal or what it meant, max 25 words.\n"
           + "\"question\": a short question to the viewers to answer in the comments (Arabic, max 12 words).\n"
@@ -194,6 +199,8 @@ final class Ai {
     }
 
     /** Google Search grounding is not part of the free tier for Gemini 3+ (it answers 429 "limit: 0"). */
+    static boolean anime(Context c) { return !Prefs.s(c, Prefs.GOAL_STYLE).equals("classic"); }
+
     static boolean search(Context c) { return Prefs.s(c, Prefs.SEARCH).equals("on"); }
 
     static String today() {

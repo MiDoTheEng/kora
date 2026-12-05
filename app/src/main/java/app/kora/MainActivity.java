@@ -225,6 +225,17 @@ public class MainActivity extends Activity {
         col.addView(ideasBox);
         gap(col, 10);
         if (sec.equals("goal")) {
+            String gsNow = Prefs.s(this, Prefs.GOAL_STYLE);
+            String[][] styles = {{"anime", "أنمي"}, {"classic", "عادي"}, {"mix", "متنوع"}};
+            LinearLayout sr = row();
+            sr.addView(label("الشكل:  ", 14, MUTE));
+            for (String[] st : styles) {
+                Button b = chip(st[1], st[0].equals(gsNow), v -> { Prefs.put(this, Prefs.GOAL_STYLE, st[0]); showHome(); });
+                sr.addView(weight(b));
+                if (st != styles[2]) gapH(sr, 6);
+            }
+            col.addView(sr);
+            gap(col, 8);
             LinearLayout auto = row();
             auto.addView(weight(btn("أحدث أهداف\nالبريميرليج", false, v -> {
                 if (Ai.search(this)) { plan("goal", Ai.RECENT); return; }

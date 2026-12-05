@@ -31,7 +31,7 @@ final class GoalScene extends Scene {
     static final class Team { String name, code; int color, color2; }
 
     static final class Step {
-        String player, action;
+        String player, action, moveName = "";
         int number;
         float fx, fy, tx, ty;
         double moveStart, moveEnd;   // seconds
@@ -57,6 +57,9 @@ final class GoalScene extends Scene {
     private final float[] dst = {130, 280, 950, 280, 1190, 1720, -110, 1720};
     private int goalBeat = -1, replayBeat = -1, outroBeat = -1, introBeat = 0;
     private final Random rnd;
+    /** Anime look: cut-in panels, speed lines, a charged-up special shot, impact frames. Our own style, no characters. */
+    final boolean anime;
+    private final String shotName;
 
     GoalScene(Context ctx, Script s, Draw d, String handle, long seed) {
         super(ctx, s, d, handle, seed);
@@ -90,6 +93,7 @@ final class GoalScene extends Scene {
             x.player = o.optString("player", "").trim();
             x.number = o.optInt("number", 0);
             x.action = o.optString("action", "pass").toLowerCase();
+            x.moveName = o.optString("move_name", "").trim();
             JSONArray f = o.optJSONArray("from"), to = o.optJSONArray("to");
             x.fx = cl(f == null ? 50 : (float) f.optDouble(0, 50), 0, PL);
             x.fy = cl(f == null ? 34 : (float) f.optDouble(1, 34), 0, PW);
@@ -110,8 +114,12 @@ final class GoalScene extends Scene {
         }
         for (Step x : steps) if (!x.player.isEmpty() && !named.contains(x.player)) named.add(x.player);
 
-        tactical = rnd.nextInt(3) == 0;
-        if (tactical) { grass1 = 0xFF0E1A2B; grass2 = 0xFF112035; lineCol = Draw.mix(accent, 0xFFFFFFFF, 0.3f); }
+        String gs = Prefs.s(ctx, Prefs.GOAL_STYLE);
+        anime = gs.equals("anime") || (gs.equals("mix") && rnd.nextBoolean());
+        shotName = j.optString("shot_name", "").trim();
+        tactical = !anime && rnd.nextInt(3) == 0;
+        if (anime) { grass1 = 0xFF34A853; grass2 = 0xFF3DBA5E; lineCol = 0xFFFFFFFF; }
+        else if (tactical) { grass1 = 0xFF0E1A2B; grass2 = 0xFF112035; lineCol = Draw.mix(accent, 0xFFFFFFFF, 0.3f); }
         else {
             int[][] g = {{0xFF2E7D32, 0xFF338A37}, {0xFF2B6E2F, 0xFF317A35}, {0xFF3B8A3E, 0xFF429845}};
             int[] gg = g[rnd.nextInt(g.length)];
@@ -155,8 +163,8 @@ final class GoalScene extends Scene {
                         }
                         double nat = Math.max(0.65, dist / speed * 1.25);
                         double len = b.end - b.start;
-                        x.moveStart = b.start + 0.12;
-                        x.moveEnd = x.moveStart + Math.min(nat, Math.max(0.5, len - 0.2));
+                        x.moveStart = b.start + (anime ? Math.min(0.8, len * 0.35) : 0.12);
+                        x.moveEnd = x.moveStart + Math.min(nat, Math.max(0.5, b.end - x.moveStart - 0.1));
                     }
                     break;
             }
@@ -316,12 +324,14 @@ final class GoalScene extends Scene {
 
         goalFrame(c, t, false);
         players(c, t, bp, bi);
+        if (anime) ballTrail(c, t);
         drawBall(c, bp);
         goalFrame(c, t, true);
 
+        if (anime) animeAction(c, t, b, bp);
         hud(c, t, bi);
         if (b.role.equals("intro")) titleCard(c, t, b);
-        if (b.role.equals("goal")) goalMoment(c, t, b);
+        if (b.role.equals("goal")) { if (anime) animeGoal(c, t, b); goalMoment(c, t, b); }
         if (b.role.equals("replay")) replayLabel(c, t, b);
         if (b.role.equals("outro")) outro(c, t, b, question.isEmpty() ? "إيه أحلى هدف شفته في حياتك؟" : question);
         else subtitle(c, t);
@@ -599,6 +609,226 @@ final class GoalScene extends Scene {
             float ns = d.fit(d0.name, (int) tw - 24, 34, 20, d.body, 1);
             d.text(c, d0.name, nx, ty - ns * 0.68f, (int) tw - 24, ns, d.body, 0xFFFFFFFF, 1f, false, Layout.Alignment.ALIGN_CENTER);
         }
+    }
+
+    // ------------------------------------------------------------------ anime look
+
+    /** Fire (the special shot) or white streaks (fast passes) behind the ball. */
+    private void ballTrail(Canvas c, double t) {
+        int bi = beatAt(t);
+        Script.Beat b = beat(bi);
+        if (!b.role.equals("step") || b.ref < 0 || b.ref >= steps.size()) return;
+        Step x = steps.get(b.ref);
+        if (t < x.moveStart || t > x.moveEnd + 0.15) return;
+        boolean last = b.ref == steps.size() - 1;
+        if (x.action.equals("carry") || x.action.equals("dribble")) return;
+        p.setStyle(Paint.Style.FILL);
+        for (int k = 12; k >= 1; k--) {
+            double tt = t - k * 0.022;
+            if (tt < x.moveStart) continue;
+            float[] q = ball(tt);
+            float[] g = scr(q[0], q[1]);
+            float kk = ppm(q[0], q[1]);
+            float y = g[1] - q[2] * kk * 0.9f;
+            float f = 1 - k / 13f;
+            float r = Math.max(6, Math.min(26, kk * 0.55f)) * (last ? 1.6f : 1f) * f;
+            int col = last ? (k < 4 ? 0xFFFFF176 : k < 8 ? 0xFFFF9800 : 0xFFE53935) : 0xFFFFFFFF;
+            p.setColor(Draw.alpha(col, (last ? 0.85f : 0.45f) * f));
+            c.drawCircle(g[0] + (float) Math.sin(tt * 90 + k) * (last ? 6 : 0), y, r, p);
+        }
+    }
+
+    /** Speed lines, cut-in panels and the charged special shot. */
+    private void animeAction(Canvas c, double t, Script.Beat b, float[] bp) {
+        if (!b.role.equals("step") || b.ref < 0 || b.ref >= steps.size()) return;
+        Step x = steps.get(b.ref);
+        boolean last = b.ref == steps.size() - 1;
+        float[] g = scr(bp[0], bp[1]);
+        boolean moving = t >= x.moveStart && t <= x.moveEnd;
+        speedLines(c, t, g[0], g[1] - 30, moving ? (last ? 1f : 0.7f) : 0.35f, last ? 0xFF000000 : 0xFFFFFFFF);
+        if (last) shotCharge(c, t, b, x);
+        else cutIn(c, t, b, x);
+    }
+
+    private void speedLines(Canvas c, double t, float cx, float cy, float amount, int color) {
+        Random r = new Random((long) (t * 30) * 7919 + seed);
+        p.setStyle(Paint.Style.FILL);
+        int n = (int) (70 * amount);
+        for (int i = 0; i < n; i++) {
+            double a = r.nextDouble() * Math.PI * 2;
+            float inner = 330 + r.nextFloat() * 260, outer = 1500;
+            float w = 0.006f + r.nextFloat() * 0.012f;
+            android.graphics.Path pa = new android.graphics.Path();
+            pa.moveTo(cx + (float) Math.cos(a) * inner, cy + (float) Math.sin(a) * inner);
+            pa.lineTo(cx + (float) Math.cos(a - w) * outer, cy + (float) Math.sin(a - w) * outer);
+            pa.lineTo(cx + (float) Math.cos(a + w) * outer, cy + (float) Math.sin(a + w) * outer);
+            pa.close();
+            p.setColor(Draw.alpha(color, 0.35f + 0.35f * r.nextFloat()));
+            c.drawPath(pa, p);
+        }
+    }
+
+    /** A slanted manga panel slides in with the player's number, name and the move's name. */
+    private void cutIn(Canvas c, double t, Script.Beat b, Step x) {
+        double since = t - b.start;
+        double dur = Math.max(0.6, x.moveStart - b.start + 0.25);
+        if (since < 0 || since > dur) return;
+        float in = Draw.outCubic(Draw.prog(since, 0, 0.18));
+        float out = Draw.prog(since, dur - 0.2, dur);
+        float slide = (1 - in) * W - out * W;
+        float cy = 760;
+        c.save();
+        c.translate(slide, 0);
+        android.graphics.Path panel = new android.graphics.Path();
+        panel.moveTo(-40, cy - 230);
+        panel.lineTo(W + 40, cy - 330);
+        panel.lineTo(W + 40, cy + 170);
+        panel.lineTo(-40, cy + 270);
+        panel.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF000000);
+        c.save();
+        c.translate(0, 18);
+        c.drawPath(panel, p);
+        c.restore();
+        p.setColor(att.color);
+        c.drawPath(panel, p);
+        c.save();
+        c.clipPath(panel);
+        // halftone dots
+        p.setColor(Draw.alpha(Draw.on(att.color, att.color2), 0.18f));
+        for (int yy = (int) cy - 340; yy < cy + 280; yy += 26)
+            for (int xx = -20; xx < W + 40; xx += 26) {
+                float rr = 3 + 7 * (float) xx / W;
+                c.drawCircle(xx + ((yy / 26) % 2) * 13, yy, rr, p);
+            }
+        // focus lines from the right
+        Random r = new Random((long) (t * 30) + seed);
+        p.setColor(Draw.alpha(0xFFFFFFFF, 0.5f));
+        for (int i = 0; i < 18; i++) {
+            float yy = cy - 300 + r.nextFloat() * 560;
+            c.drawRect(W * 0.35f + r.nextFloat() * W * 0.3f, yy, W + 40, yy + 3 + r.nextFloat() * 4, p);
+        }
+        // giant shirt number
+        int num = x.number;
+        p.setTypeface(d.num);
+        p.setTextSize(380);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setColor(Draw.alpha(att.color2, 0.9f));
+        c.drawText(num > 0 ? String.valueOf(num) : "★", W * 0.27f, cy + 140, p);
+        c.restore();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(10);
+        p.setColor(0xFFFFFFFF);
+        c.drawPath(panel, p);
+        p.setStyle(Paint.Style.FILL);
+        // name + move name
+        float ns = d.fit(x.player, 560, 74, 40, d.head, 1);
+        d.text(c, x.player, W * 0.68f, cy - 150, 600, ns, d.head, 0xFFFFFFFF, 1f, true, android.text.Layout.Alignment.ALIGN_CENTER);
+        String mv = x.moveName.isEmpty() ? actionAr(x.action) : x.moveName;
+        float ms = d.fit(mv, 600, 62, 36, d.head, 1);
+        c.save();
+        c.rotate(-5, W * 0.68f, cy + 20);
+        Draw.pill(c, p, W * 0.68f, cy + 20 + ms * 0.55f, Math.min(660, 80 + mv.length() * ms * 0.62f), ms * 1.6f, 0xFF000000);
+        d.text(c, mv + "!", W * 0.68f, cy + 20 - ms * 0.1f, 640, ms, d.head, accent, 1f, false, android.text.Layout.Alignment.ALIGN_CENTER);
+        c.restore();
+        c.restore();
+    }
+
+    private static String actionAr(String a) {
+        switch (a) {
+            case "carry": return "انطلاقة";
+            case "dribble": return "مراوغة";
+            case "through_ball": return "بينية قاتلة";
+            case "cross": return "عرضية";
+            case "header": return "رأسية";
+            case "shot": return "تسديدة";
+            default: return "تمريرة";
+        }
+    }
+
+    /** The special shot: the screen darkens, the ball burns, the shot's name slams in — then it flies. */
+    private void shotCharge(Canvas c, double t, Script.Beat b, Step x) {
+        double since = t - b.start, dur = x.moveStart - b.start;
+        if (since < 0 || dur < 0.3 || t > x.moveStart + 0.05) return;
+        float a = Math.min(Draw.prog(since, 0, 0.2), 1 - Draw.prog(t, x.moveStart - 0.12, x.moveStart + 0.05));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Draw.alpha(0xFF000000, 0.82f * a));
+        c.drawRect(0, 0, W, H, p);
+        speedLines(c, t, W / 2f, 900, a, 0xFFFFFFFF);
+        // burning ball, growing and shaking
+        float grow = Draw.outCubic(Draw.prog(since, 0, dur * 0.8));
+        float shake = (float) Math.sin(since * 80) * 8 * grow;
+        float r = 70 + 90 * grow;
+        float cx = W / 2f + shake, cy = 920;
+        for (int k = 0; k < 7; k++) {
+            float rr = r * (1.9f - k * 0.13f) * (float) (1 + 0.08 * Math.sin(since * 30 + k));
+            int col = k < 2 ? 0xFFE53935 : k < 4 ? 0xFFFF9800 : 0xFFFFEB3B;
+            p.setShader(new android.graphics.RadialGradient(cx, cy - k * 6, rr, Draw.alpha(col, 0.55f * a), 0,
+                    Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy - k * 6, rr, p);
+        }
+        p.setShader(new android.graphics.RadialGradient(cx - r * 0.3f, cy - r * 0.3f, r * 1.4f, 0xFFFFFFFF, 0xFFBDBDBD,
+                Shader.TileMode.CLAMP));
+        p.setAlpha(Math.round(255 * a));
+        c.drawCircle(cx, cy, r, p);
+        p.setShader(null);
+        p.setColor(Draw.alpha(0xFF222222, a));
+        c.drawCircle(cx + r * 0.15f, cy + r * 0.1f, r * 0.32f, p);
+        // shooter's name + the shot's name
+        Step s0 = x;
+        d.text(c, s0.player, W / 2f, 470, 900, 60, d.head, 0xFFFFFFFF, a);
+        String sn = shotName.isEmpty() ? (s0.moveName.isEmpty() ? "التسديدة النارية" : s0.moveName) : shotName;
+        float u = Draw.outBack(Draw.prog(since, dur * 0.35, dur * 0.35 + 0.35));
+        if (u > 0) {
+            c.save();
+            c.translate(W / 2f, 1280);
+            c.rotate(-6);
+            c.scale(u, u);
+            float ss = d.fit(sn, 960, 110, 60, d.head, 2);
+            Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
+            d.text(c, sn, 0, -ss * 0.6f, 980, ss, d.head, 0xFFFFEB3B, a, true, android.text.Layout.Alignment.ALIGN_CENTER);
+            c.restore();
+        }
+    }
+
+    /** Impact frames, a burst bubble and the net-breaking moment. */
+    private void animeGoal(Canvas c, double t, Script.Beat b) {
+        double since = t - b.start;
+        // impact frames: inverted flash for a few frames
+        if (since < 0.2) {
+            boolean inv = ((int) (since * 30)) % 2 == 0;
+            p.setColor(inv ? 0xF0FFFFFF : 0xF0000000);
+            c.drawRect(0, 0, W, H, p);
+            speedLines(c, t, W / 2f, 760, 1.2f, inv ? 0xFF000000 : 0xFFFFFFFF);
+        }
+        float u = Draw.outBack(Draw.prog(since, 0.05, 0.4));
+        float a = 1 - Draw.prog(t, b.end - 0.4, b.end);
+        if (u <= 0 || a <= 0) return;
+        // jagged burst behind the GOAL text
+        android.graphics.Path burst = new android.graphics.Path();
+        int pts = 22;
+        Random r = new Random(seed + 77);
+        for (int i = 0; i < pts * 2; i++) {
+            double ang = Math.PI * 2 * i / (pts * 2);
+            float rad = (i % 2 == 0 ? 480 : 300 + r.nextFloat() * 70) * u * (float) (1 + 0.03 * Math.sin(since * 25 + i));
+            float px = W / 2f + (float) Math.cos(ang) * rad * 1.05f, py = 760 + (float) Math.sin(ang) * rad * 0.62f;
+            if (i == 0) burst.moveTo(px, py); else burst.lineTo(px, py);
+        }
+        burst.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Draw.alpha(0xFF000000, a));
+        c.save();
+        c.translate(14, 14);
+        c.drawPath(burst, p);
+        c.restore();
+        p.setColor(Draw.alpha(0xFFFFEB3B, a));
+        c.drawPath(burst, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(9);
+        p.setColor(Draw.alpha(0xFF000000, a));
+        c.drawPath(burst, p);
+        p.setStyle(Paint.Style.FILL);
     }
 
     private void drawBall(Canvas c, float[] bp) {

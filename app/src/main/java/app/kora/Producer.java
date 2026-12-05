@@ -65,7 +65,21 @@ final class Producer {
             clips[i] = x;
         }
 
-        // ---- 2. timing
+        // ---- 2. timing (the anime look needs room for cut-ins and the charged shot)
+        Draw d = new Draw(c);
+        String handle = Prefs.s(c, Prefs.HANDLE);
+        Scene scene = s.kind.equals("goal") ? new GoalScene(c, s, d, handle, seed)
+                : s.kind.equals("stats") ? new StatsScene(c, s, d, handle, seed)
+                : new QuizScene(c, s, d, handle, seed);
+        boolean anime = scene instanceof GoalScene && ((GoalScene) scene).anime;
+        if (anime) {
+            int lastStep = -1;
+            for (int i = 0; i < s.beats.size(); i++) if (s.beats.get(i).role.equals("step")) lastStep = i;
+            for (int i = 0; i < s.beats.size(); i++) {
+                Script.Beat b = s.beats.get(i);
+                if (b.role.equals("step")) b.minDur = Math.max(b.minDur, i == lastStep ? 3.0 : 2.1);
+            }
+        }
         double t = 0.2;
         for (int i = 0; i < s.beats.size(); i++) {
             Script.Beat b = s.beats.get(i);
@@ -96,6 +110,7 @@ final class Producer {
                 case "pop": Sfx.add(fx, Sfx.pop(), at, 0.5f); break;
                 case "kick": Sfx.add(fx, Sfx.kick(r), at + (int) (0.12 * AudioTools.SR), 0.55f); break;
                 case "goal":
+                    if (anime) Sfx.add(fx, Sfx.boom(), at, 0.8f);
                     Sfx.add(fx, Sfx.kick(r), at - (int) (0.45 * AudioTools.SR), 0.7f);
                     Sfx.add(fx, Sfx.roar(r), at - AudioTools.SR / 20, 0.6f);
                     break;
@@ -106,6 +121,17 @@ final class Producer {
                     break;
                 }
                 default:
+            }
+        }
+        if (anime) {   // whoosh on every cut-in, a rising charge before the special shot
+            int lastStep = -1;
+            for (int i = 0; i < s.beats.size(); i++) if (s.beats.get(i).role.equals("step")) lastStep = i;
+            for (int i = 0; i < s.beats.size(); i++) {
+                Script.Beat b = s.beats.get(i);
+                if (!b.role.equals("step")) continue;
+                int at = (int) (b.start * AudioTools.SR);
+                if (i == lastStep) Sfx.add(fx, Sfx.riser(r, Math.max(0.6, b.end - b.start - 0.4)), at, 0.5f);
+                else Sfx.add(fx, Sfx.whoosh(r), at, 0.55f);
             }
         }
         float[] mix = new float[n];
@@ -134,11 +160,6 @@ final class Producer {
         AudioTools.Aac aac = AudioTools.encodeAac(pcm);
 
         // ---- 4. video
-        Draw d = new Draw(c);
-        String handle = Prefs.s(c, Prefs.HANDLE);
-        Scene scene = s.kind.equals("goal") ? new GoalScene(c, s, d, handle, seed)
-                : s.kind.equals("stats") ? new StatsScene(c, s, d, handle, seed)
-                : new QuizScene(c, s, d, handle, seed);
         scene.timed(total);
         File out = new File(c.getCacheDir(), "render.mp4");
         if (out.exists()) out.delete();

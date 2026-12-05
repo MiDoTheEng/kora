@@ -123,6 +123,7 @@ final class Tts {
         boolean eg = Prefs.egyptian(c);
         String style = (eg ? "Arabic football commentator speaking natural Egyptian Arabic (عامية مصرية), clear and charismatic. "
                            : "Arabic football commentator speaking eloquent Modern Standard Arabic (فصحى), clear and charismatic. ")
+                + (goal && Ai.anime(c) ? "Dramatic sports-anime narrator energy: epic, tense build-up, intense delivery. " : "")
                 + (quiz ? "Playful quiz-show host energy, teasing the viewer to guess. "
                         : "Lively TV commentary: calm storytelling for the scene-setting lines, rising energy during the attack, ")
                 + (goal ? "and an explosive, joyful shout for the goal line (stretch جووووول). " : "")

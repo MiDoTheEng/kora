@@ -121,6 +121,41 @@ final class Sfx {
         return o;
     }
 
+    /** Deep impact for the anime goal. */
+    static float[] boom() {
+        int n = (int) (SR * 1.4);
+        float[] o = new float[n];
+        Random r = new Random(3);
+        for (int i = 0; i < n; i++) {
+            double t = (double) i / SR;
+            o[i] = (float) (Math.sin(2 * Math.PI * (38 + 80 * Math.exp(-t * 6)) * t) * Math.exp(-t * 2.6)
+                    + (r.nextDouble() - 0.5) * 0.5 * Math.exp(-t * 18));
+        }
+        norm(o, 0.9f);
+        return o;
+    }
+
+    /** Rising "charge" before the special shot. */
+    static float[] riser(Random r, double seconds) {
+        int n = (int) (SR * seconds);
+        float[] src = noise(n, r);
+        float[] o = new float[n];
+        int blk = 512;
+        for (int s = 0; s < n; s += blk) {
+            int e = Math.min(n, s + blk);
+            float[] part = new float[e - s];
+            System.arraycopy(src, s, part, 0, e - s);
+            double u = (double) s / n;
+            float[] y = bandpass(part, 200 + 4000 * u * u, 2.0);
+            for (int i = 0; i < y.length; i++) {
+                double t = (double) (s + i) / SR, uu = (double) (s + i) / n;
+                o[s + i] = (float) (y[i] * uu * uu + 0.3 * Math.sin(2 * Math.PI * (110 + 330 * uu) * t) * uu);
+            }
+        }
+        norm(o, 0.7f);
+        return o;
+    }
+
     /** Stadium: low murmur for `n` samples. */
     static float[] crowdBed(int n, Random r) {
         float[] a = bandpass(noise(n, r), 520, 0.6);

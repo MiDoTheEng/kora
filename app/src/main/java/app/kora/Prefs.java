@@ -17,7 +17,8 @@ final class Prefs {
     static final String QUIZ_TYPE = "quizType";       // "career", "mcq", "tf"
     static final String DRAFT_PREFIX = "draft_";
     static final String HISTORY = "history";
-    static final String SEARCH = "search";            // "on" only for paid keys
+    static final String SEARCH = "search";
+    static final String GOAL_STYLE = "goalStyle";     // anime, classic, mix            // "on" only for paid keys
     static final String ENGINE = "engine";            // auto, gemini, azure, device
     static final String AZ_KEY = "azKey", AZ_REGION = "azRegion", AZ_VOICE = "azVoice";
     static final String GEM_TTS_DAY = "gemTtsDay";    // "yyyy-MM-dd|count" (Pacific day)
@@ -55,6 +56,7 @@ final class Prefs {
             case QUIZ_TYPE: return s(c, k, "career");
             case ENGINE: return s(c, k, "auto");
             case SEARCH: return s(c, k, "off");
+            case GOAL_STYLE: return s(c, k, "anime");
             case AZ_REGION: return s(c, k, "uaenorth");
             case AZ_VOICE: return s(c, k, Prefs.egyptian(c) ? "ar-EG-ShakirNeural" : "ar-SA-HamedNeural");
             default: return s(c, k, "");

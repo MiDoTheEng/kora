@@ -125,6 +125,7 @@ public class MainActivity extends Activity {
 
     private void showHome() {
         screen = "home";
+        if (prod == null) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String sec = Prefs.s(this, Prefs.SECTION);
         LinearLayout col = page("كورة · Kora", true);
         if (Prefs.s(this, Prefs.GEM_KEY).isEmpty()) {
@@ -305,7 +306,7 @@ public class MainActivity extends Activity {
             try {
                 Ai.Answer a = sec.equals("goal") ? Ai.goal(this, q, avoid) : sec.equals("stats") ? Ai.stats(this, q) : Ai.quiz(this, qt, q);
                 Script s = Script.build(sec, qt, q, a);
-                ui.post(() -> { script = s; showReview(); });
+                ui.post(() -> { getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); script = s; showReview(); });
             } catch (Throwable e) {
                 ui.post(() -> { showHome(); error(e); });
             }
@@ -737,6 +738,7 @@ public class MainActivity extends Activity {
 
     private void showBusy(String msg) {
         screen = "progress";
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout col = page("كورة", false);
         gap(col, 40);
         col.addView(new ProgressBar(this));
@@ -952,9 +954,11 @@ public class MainActivity extends Activity {
                 title = "المفتاح مش مقبول";
                 msg = "افتح الإعدادات وحط المفتاح تاني.\n\n(" + msg + ")";
             }
-        } else if (e instanceof java.net.UnknownHostException) {
-            title = "مفيش إنترنت";
-            msg = "اتأكد من الواي فاي وجرّب تاني.";
+        } else if (e instanceof java.io.IOException && !(e instanceof Net.HttpError)) {
+            title = "الاتصال اتقطع";
+            msg = "كورة حاول 6 مرات في حوالي دقيقة والنت كان مقطوع. غالبًا الموبايل قفل النت عن الأبلكيشن "
+                + "(الشاشة اتقفلت أو توفير البطارية). خلي كورة مفتوح لحد ما يخلص، ولو اتكررت: "
+                + "إعدادات الموبايل ← التطبيقات ← Kora ← البطارية ← \"بدون قيود\".";
         }
         new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
                 .setTitle(title).setMessage(msg).setPositiveButton("تمام", null).show();

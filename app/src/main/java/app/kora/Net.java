@@ -25,6 +25,9 @@ final class Net {
             return c == 429 || c == 500 || c == 502 || c == 503 || c == 504;
         }
         // dropped or reset connections (network switch, app paused) are worth another try too
+        // the phone dropped the network for a moment (Wi-Fi ↔ data switch, screen off, DNS hiccup): try again
+        if (e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException
+                || e instanceof java.net.NoRouteToHostException) return true;
         return e instanceof java.net.SocketTimeoutException || e instanceof java.net.SocketException
             || e instanceof java.io.EOFException || e instanceof javax.net.ssl.SSLException
             || (e != null && !(e instanceof HttpError) && !(e instanceof java.net.UnknownHostException)
@@ -37,7 +40,7 @@ final class Net {
     }
 
     static byte[] post(String url, Map<String, String> headers, byte[] body) throws IOException {
-        long[] waits = {2000, 5000, 10000};
+        long[] waits = {2000, 4000, 8000, 12000, 15000};
         for (int attempt = 0; ; attempt++) {
             try {
                 return postOnce(url, headers, body);

@@ -51,20 +51,18 @@ final class Producer {
         float speed = Prefs.speed(c);
 
         // ---- 1. voice for every beat that speaks
-        float[][] clips = new float[s.beats.size()][];
-        int speaking = 0;
-        for (Script.Beat b : s.beats) if (!b.say.isEmpty()) speaking++;
-        int done = 0;
-        for (int i = 0; i < s.beats.size(); i++) {
-            Script.Beat b = s.beats.get(i);
-            if (b.say.isEmpty()) continue;
-            check();
-            status("Recording the commentary " + (done + 1) + " of " + speaking + "…", 0.02f + 0.3f * done / Math.max(1, speaking));
-            float[] x = AudioTools.trim(AudioTools.toFloat(Tts.speak(c, b.say, b.mood)));
+        status("بسجّل التعليق…", 0.05f);
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        int[] moods = new int[s.beats.size()];
+        for (int i = 0; i < s.beats.size(); i++) { lines.add(s.beats.get(i).say); moods[i] = s.beats.get(i).mood; }
+        float[][] clips = Tts.speakAll(c, lines, moods);
+        check();
+        for (int i = 0; i < clips.length; i++) {
+            if (clips[i] == null) continue;
+            float[] x = AudioTools.trim(clips[i]);
             AudioTools.normalize(x);
-            if (b.mood != Tts.GOAL) x = AudioTools.stretch(x, speed);
+            if (moods[i] != Tts.GOAL) x = AudioTools.stretch(x, speed);
             clips[i] = x;
-            done++;
         }
 
         // ---- 2. timing
@@ -84,7 +82,7 @@ final class Producer {
 
         // ---- 3. sound
         check();
-        status("Mixing the sound…", 0.34f);
+        status("بعمل الصوت والمزيكا…", 0.34f);
         int n = (int) (total * AudioTools.SR);
         float[] voice = new float[n];
         for (int i = 0; i < s.beats.size(); i++)
@@ -157,7 +155,7 @@ final class Producer {
                 ve.frame(frame, (long) f * 1_000_000_000L / FPS);
                 if (f % 15 == 0) {
                     Bitmap pv = Bitmap.createScaledBitmap(frame, 270, 480, true);
-                    l.onStatus("Drawing the video… " + (int) (100f * f / frames) + "%", 0.36f + 0.6f * f / frames, pv);
+                    l.onStatus("برسم الفيديو… " + (int) (100f * f / frames) + "%", 0.36f + 0.6f * f / frames, pv);
                 }
             }
             ve.finish();
@@ -168,7 +166,7 @@ final class Producer {
         }
 
         // ---- 5. save
-        status("Saving…", 0.98f);
+        status("بحفظ…", 0.98f);
         String name = "Kora_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".mp4";
         Uri uri = save(out, name);
         out.delete();

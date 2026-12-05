@@ -133,6 +133,17 @@ public class MainActivity extends Activity {
             col.addView(w);
             gap(col, 10);
         }
+        String engNow = Prefs.s(this, Prefs.ENGINE);
+        if (engNow.equals("auto") || engNow.equals("gemini")) {
+            int used = Tts.usedToday(this), left = Math.max(0, Tts.GEMINI_FREE_PER_DAY - used);
+            String more = engNow.equals("gemini") ? "" : Prefs.s(this, Prefs.AZ_KEY).isEmpty()
+                    ? " — بعدها بصوت الموبايل (أو حط مفتاح Azure المجاني)" : " — بعدها بصوت Azure";
+            col.addView(label("صوت Gemini: فاضل حوالي " + left + " فيديو النهاردة" + more, 13, left == 0 ? AMBER : MUTE));
+            gap(col, 10);
+        } else {
+            col.addView(label("الصوت: " + (engNow.equals("azure") ? "Azure" : "صوت الموبايل"), 13, MUTE));
+            gap(col, 10);
+        }
         // section cards
         LinearLayout tabs = row();
         for (String[] s : SECTIONS) {
@@ -548,6 +559,7 @@ public class MainActivity extends Activity {
         }
         gap(col, 10);
         TextView info = label(exists ? "محفوظ في Movies/Kora  ·  " + (int) Math.round(sec) + " ثانية"
+                + (!fromHistory && !Tts.lastEngine.isEmpty() ? "  ·  الصوت: " + Tts.lastEngine : "")
                 : "الملف اتمسح من الموبايل — استخدم \"اعمله تاني\".", 13, exists ? MUTE : AMBER);
         info.setGravity(Gravity.CENTER);
         col.addView(info);
@@ -629,25 +641,44 @@ public class MainActivity extends Activity {
 
         LinearLayout v = card();
         v.addView(label("الصوت", 15, ACC, head));
+        v.addView(label("Gemini أحلى صوت بس المجاني فيه حوالي 10 تسجيلات في اليوم بس (كورة بيسجل الفيديو كله في تسجيل واحد = 10 فيديوهات). "
+                + "\"تلقائي\" بيكمّل بـ Azure (500 ألف حرف ببلاش كل شهر ≈ 1000 فيديو) أو بصوت الموبايل (غير محدود) لما الحد يخلص.", 13, MUTE));
+        v.addView(label("مصدر الصوت", 13, MUTE));
+        String[] engines = {"تلقائي", "Gemini بس", "Azure", "صوت الموبايل"};
+        String[] engineIds = {"auto", "gemini", "azure", "device"};
+        Spinner eng = spinner(engines, engines[Math.max(0, Arrays.asList(engineIds).indexOf(Prefs.s(this, Prefs.ENGINE)))]);
+        v.addView(eng);
         v.addView(label("اللهجة", 13, MUTE));
         Spinner dial = spinner(new String[]{"مصري", "فصحى"}, Prefs.egyptian(this) ? "مصري" : "فصحى");
         v.addView(dial);
-        v.addView(label("صوت المعلق", 13, MUTE));
+        v.addView(label("صوت Gemini", 13, MUTE));
         Spinner voice = spinner(Prefs.VOICES, Prefs.s(this, Prefs.GEM_VOICE));
         v.addView(voice);
         v.addView(label("السرعة (1.0 عادي)", 13, MUTE));
         EditText speed = plain("1.08", Prefs.s(this, Prefs.SPEED));
         v.addView(speed);
+        gap(v, 8);
+        v.addView(label("Azure Speech (اختياري، مجاني): portal.azure.com ← Speech service ← Pricing tier: Free F0 ← Keys and Endpoint", 13, MUTE));
+        EditText azKey = plain("Azure key", Prefs.s(this, Prefs.AZ_KEY));
+        azKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        v.addView(azKey);
+        EditText azRegion = plain("uaenorth", Prefs.s(this, Prefs.AZ_REGION));
+        v.addView(azRegion);
+        Spinner azVoice = spinner(Prefs.AZ_VOICES, Prefs.s(this, Prefs.AZ_VOICE));
+        v.addView(azVoice);
         gap(v, 6);
         Button test = btn("جرّب الصوت", false, null);
         test.setOnClickListener(x -> {
-            saveSettings(key, dial, voice, speed, null, null, null, null);
+            Prefs.put(this, Prefs.GEM_KEY, key.getText().toString().trim());
+            saveVoice(eng, engineIds, dial, voice, speed, azKey, azRegion, azVoice);
+            if (Prefs.s(this, Prefs.ENGINE).equals("gemini") || Prefs.s(this, Prefs.ENGINE).equals("auto"))
+                toast("التجربة بتاخد تسجيل من الـ 10 بتوع Gemini النهاردة");
             test.setEnabled(false);
             ex.submit(() -> {
                 try {
-                    Tts.Pcm p = Tts.speak(this, Prefs.egyptian(this) ? "صلاح ياخد الكورة… يراوغ… يشوط… جووووول!"
-                            : "صلاحٌ يستلم الكرة… يراوغ… يسدد… هدف!", Tts.HYPE);
-                    ui.post(() -> { test.setEnabled(true); play(p); });
+                    float[][] p = Tts.speakAll(this, java.util.Collections.singletonList(Prefs.egyptian(this)
+                            ? "صلاح ياخد الكورة… يراوغ… يشوط… جووووول!" : "صلاحٌ يستلم الكرة… يراوغ… يسدد… هدف!"), new int[]{Tts.HYPE});
+                    ui.post(() -> { test.setEnabled(true); toast("الصوت: " + Tts.lastEngine); play(p[0]); });
                 } catch (Throwable e) {
                     ui.post(() -> { test.setEnabled(true); error(e); });
                 }
@@ -676,22 +707,30 @@ public class MainActivity extends Activity {
         adv.addView(vm);
         col.addView(adv);
         col.addView(btn("حفظ", true, x -> {
-            saveSettings(key, dial, voice, speed, handle, music, tm, vm);
+            saveSettings(key, handle, music, tm, vm);
+            saveVoice(eng, engineIds, dial, voice, speed, azKey, azRegion, azVoice);
             toast("اتحفظ");
             showHome();
         }));
     }
 
-    private void saveSettings(EditText key, Spinner dial, Spinner voice, EditText speed, EditText handle, Spinner music,
-                              EditText tm, EditText vm) {
+    private void saveSettings(EditText key, EditText handle, Spinner music, EditText tm, EditText vm) {
         Prefs.put(this, Prefs.GEM_KEY, key.getText().toString().trim());
+        Prefs.put(this, Prefs.HANDLE, handle.getText().toString().trim());
+        Prefs.put(this, Prefs.MUSIC, music.getSelectedItemPosition() == 0 ? "on" : "off");
+        Prefs.put(this, Prefs.GEM_TEXT_MODEL, tm.getText().toString().trim());
+        Prefs.put(this, Prefs.GEM_TTS_MODEL, vm.getText().toString().trim());
+    }
+
+    private void saveVoice(Spinner eng, String[] ids, Spinner dial, Spinner voice, EditText speed, EditText azKey,
+                           EditText azRegion, Spinner azVoice) {
+        Prefs.put(this, Prefs.ENGINE, ids[eng.getSelectedItemPosition()]);
         Prefs.put(this, Prefs.DIALECT, dial.getSelectedItemPosition() == 0 ? "egyptian" : "fusha");
         Prefs.put(this, Prefs.GEM_VOICE, (String) voice.getSelectedItem());
         Prefs.put(this, Prefs.SPEED, speed.getText().toString().trim());
-        if (handle != null) Prefs.put(this, Prefs.HANDLE, handle.getText().toString().trim());
-        if (music != null) Prefs.put(this, Prefs.MUSIC, music.getSelectedItemPosition() == 0 ? "on" : "off");
-        if (tm != null) Prefs.put(this, Prefs.GEM_TEXT_MODEL, tm.getText().toString().trim());
-        if (vm != null) Prefs.put(this, Prefs.GEM_TTS_MODEL, vm.getText().toString().trim());
+        Prefs.put(this, Prefs.AZ_KEY, azKey.getText().toString().trim());
+        Prefs.put(this, Prefs.AZ_REGION, azRegion.getText().toString().trim());
+        Prefs.put(this, Prefs.AZ_VOICE, (String) azVoice.getSelectedItem());
     }
 
     // ================================================================== helpers
@@ -711,17 +750,20 @@ public class MainActivity extends Activity {
         col.addView(t2);
     }
 
-    private void play(Tts.Pcm p) {
+    private void play(float[] x) {
+        if (x == null || x.length == 0) return;
         if (player != null) { player.release(); player = null; }
+        short[] pcm = new short[x.length];
+        for (int i = 0; i < x.length; i++) pcm[i] = (short) Math.max(-32767, Math.min(32767, x[i] * 32767));
         player = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(p.rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setSampleRate(AudioTools.SR).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setTransferMode(AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(Math.max(2, p.s.length * 2))
+                .setBufferSizeInBytes(Math.max(2, pcm.length * 2))
                 .build();
-        player.write(p.s, 0, p.s.length);
+        player.write(pcm, 0, pcm.length);
         player.play();
     }
 

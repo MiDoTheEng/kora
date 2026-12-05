@@ -17,6 +17,11 @@ final class Prefs {
     static final String QUIZ_TYPE = "quizType";       // "career", "mcq", "tf"
     static final String DRAFT_PREFIX = "draft_";
     static final String HISTORY = "history";
+    static final String ENGINE = "engine";            // auto, gemini, azure, device
+    static final String AZ_KEY = "azKey", AZ_REGION = "azRegion", AZ_VOICE = "azVoice";
+    static final String GEM_TTS_DAY = "gemTtsDay";    // "yyyy-MM-dd|count" (Pacific day)
+    static final String[] AZ_VOICES = {"ar-EG-ShakirNeural", "ar-EG-SalmaNeural", "ar-SA-HamedNeural", "ar-SA-ZariyahNeural",
+            "ar-AE-HamdanNeural", "ar-AE-FatimaNeural", "ar-JO-TaimNeural", "ar-SY-LaithNeural"};
 
     static final String DEF_TEXT_MODEL = "gemini-flash-latest";
     static final String DEF_TTS_MODEL = "gemini-3.8-flash-tts";
@@ -47,6 +52,9 @@ final class Prefs {
             case SPEED: return s(c, k, "1.08");
             case SECTION: return s(c, k, "goal");
             case QUIZ_TYPE: return s(c, k, "career");
+            case ENGINE: return s(c, k, "auto");
+            case AZ_REGION: return s(c, k, "uaenorth");
+            case AZ_VOICE: return s(c, k, Prefs.egyptian(c) ? "ar-EG-ShakirNeural" : "ar-SA-HamedNeural");
             default: return s(c, k, "");
         }
     }

@@ -1,6 +1,9 @@
 package app.kora;
 
 import android.content.Context;
+import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -16,14 +19,27 @@ import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Arabic commentary voice (Gemini TTS, free tier). Cached, so a new look of the same script costs nothing. */
+/**
+ * The commentary voice, from three free sources:
+ *  - Gemini TTS: the best voice, but the free tier allows only ~10 requests a day, so the WHOLE video's commentary
+ *    is recorded in ONE request and cut into lines afterwards (1 request = 1 video).
+ *  - Azure Neural (Egyptian voices): 500,000 characters free every month, ~1,000 Shorts.
+ *  - The phone's own voice: offline and unlimited.
+ * "Auto" uses Gemini and switches by itself when the daily limit is reached. Everything is cached.
+ */
 final class Tts {
     static final class Pcm {
         short[] s;
@@ -32,11 +48,47 @@ final class Tts {
     }
 
     static final String LITE_TTS = "gemini-3.8-flash-lite-tts";
-
-    /** How the voice should sound, per moment. */
     static final int CALM = 0, HYPE = 1, GOAL = 2, QUIZ = 3;
+    static final int GEMINI_FREE_PER_DAY = 10;
+
+    /** Which voice was actually used for the last video (shown to the user). */
+    static volatile String lastEngine = "";
 
     private Tts() {}
+
+    // ------------------------------------------------------------------ public
+
+    /**
+     * Records every line (empty lines stay null) and returns mono audio at {@link AudioTools#SR}.
+     */
+    static float[][] speakAll(Context c, List<String> lines, int[] moods) throws Exception {
+        String engine = Prefs.s(c, Prefs.ENGINE);
+        if (engine.equals("azure")) return perLine(c, lines, moods, "azure");
+        if (engine.equals("device")) return perLine(c, lines, moods, "device");
+        try {
+            return geminiAll(c, lines, moods);
+        } catch (Net.HttpError e) {
+            if (!engine.equals("auto") || e.code != 429) throw e;
+            // daily Gemini voice limit reached: carry on with the next free voice
+            return perLine(c, lines, moods, Prefs.s(c, Prefs.AZ_KEY).isEmpty() ? "device" : "azure");
+        }
+    }
+
+    /** Gemini voice requests used today (the quota resets at midnight Pacific time). */
+    static int usedToday(Context c) {
+        String v = Prefs.s(c, Prefs.GEM_TTS_DAY, "");
+        String today = ptDay();
+        if (!v.startsWith(today + "|")) return 0;
+        try { return Integer.parseInt(v.substring(today.length() + 1)); } catch (Exception e) { return 0; }
+    }
+
+    private static void countUse(Context c) { Prefs.put(c, Prefs.GEM_TTS_DAY, ptDay() + "|" + (usedToday(c) + 1)); }
+
+    private static String ptDay() {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("America/Los_Angeles"));
+        return f.format(new Date());
+    }
 
     static String style(Context c, int mood) {
         boolean eg = Prefs.egyptian(c);
@@ -51,24 +103,52 @@ final class Tts {
         }
     }
 
-    static Pcm speak(Context c, String text, int mood) throws Exception {
-        String st = style(c, mood);
-        String id = Prefs.s(c, Prefs.GEM_TTS_MODEL) + "|" + Prefs.s(c, Prefs.GEM_VOICE) + "|" + st + "|" + text;
-        File dir = new File(c.getCacheDir(), "tts");
-        dir.mkdirs();
-        File f = new File(dir, Util.sha1(id) + ".pcm");
-        if (f.exists() && f.length() > 8) {
-            try { return read(f); } catch (Exception ignored) { }
+    // ------------------------------------------------------------------ Gemini: one request per video
+
+    private static float[][] geminiAll(Context c, List<String> lines, int[] moods) throws Exception {
+        List<Integer> idx = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        boolean quiz = false, goal = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String l = lines.get(i) == null ? "" : lines.get(i).trim();
+            if (l.isEmpty()) continue;
+            if (text.length() > 0) text.append("\n\n");
+            text.append(l);
+            idx.add(i);
+            if (moods[i] == QUIZ) quiz = true;
+            if (moods[i] == GOAL) goal = true;
         }
-        Pcm p = gemini(c, text, st);
-        if (p.s.length < p.rate / 5) throw new Exception("The voice service returned almost no audio.");
-        write(f, p);
-        return p;
+        float[][] out = new float[lines.size()][];
+        if (idx.isEmpty()) return out;
+        boolean eg = Prefs.egyptian(c);
+        String style = (eg ? "Arabic football commentator speaking natural Egyptian Arabic (عامية مصرية), clear and charismatic. "
+                           : "Arabic football commentator speaking eloquent Modern Standard Arabic (فصحى), clear and charismatic. ")
+                + (quiz ? "Playful quiz-show host energy, teasing the viewer to guess. "
+                        : "Lively TV commentary: calm storytelling for the scene-setting lines, rising energy during the attack, ")
+                + (goal ? "and an explosive, joyful shout for the goal line (stretch جووووول). " : "")
+                + "Each paragraph is a separate line: leave a clear silence of about one second between paragraphs, "
+                + "and never pause that long inside a paragraph.";
+        String model = Prefs.s(c, Prefs.GEM_TTS_MODEL), voice = Prefs.s(c, Prefs.GEM_VOICE);
+        File f = cacheFile(c, "gem|" + model + "|" + voice + "|" + style + "|" + text);
+        Pcm p = f.exists() && f.length() > 8 ? readSafe(f) : null;
+        if (p == null) {
+            p = gemini(c, text.toString(), style);
+            if (p.s.length < p.rate / 5) throw new Exception("The voice service returned almost no audio.");
+            write(f, p);
+            countUse(c);
+        }
+        lastEngine = "Gemini";
+        float[] all = AudioTools.toFloat(p);
+        List<String> spoken = new ArrayList<>();
+        for (int i : idx) spoken.add(lines.get(i));
+        float[][] parts = AudioTools.splitLines(all, spoken);
+        for (int k = 0; k < idx.size(); k++) out[idx.get(k)] = parts[k];
+        return out;
     }
 
     private static Pcm gemini(Context c, String text, String style) throws Exception {
         String key = Prefs.s(c, Prefs.GEM_KEY);
-        if (key.isEmpty()) throw new Exception("Add your Gemini API key in Settings.");
+        if (key.isEmpty()) throw new Exception("حط مفتاح Gemini في الإعدادات.");
         JSONObject body = new JSONObject()
             .put("model", Prefs.s(c, Prefs.GEM_TTS_MODEL))
             .put("input", new JSONArray().put(new JSONObject()
@@ -83,7 +163,6 @@ final class Tts {
             .put("generation_config", new JSONObject()
                 .put("speech_config", new JSONArray().put(new JSONObject()
                     .put("voice", Prefs.s(c, Prefs.GEM_VOICE)))));
-
         Map<String, String> h = new HashMap<>();
         h.put("Content-Type", "application/json; charset=utf-8");
         h.put("x-goog-api-key", key);
@@ -126,6 +205,100 @@ final class Tts {
         }
     }
 
+    // ------------------------------------------------------------------ Azure / phone: one request per line
+
+    private static float[][] perLine(Context c, List<String> lines, int[] moods, String engine) throws Exception {
+        float[][] out = new float[lines.size()][];
+        TextToSpeech[] dev = new TextToSpeech[1];
+        try {
+            for (int i = 0; i < lines.size(); i++) {
+                String l = lines.get(i) == null ? "" : lines.get(i).trim();
+                if (l.isEmpty()) continue;
+                String id = engine + "|" + (engine.equals("azure") ? Prefs.s(c, Prefs.AZ_VOICE) : "dev") + "|" + moods[i] + "|" + l;
+                File f = cacheFile(c, id);
+                Pcm p = f.exists() && f.length() > 8 ? readSafe(f) : null;
+                if (p == null) {
+                    p = engine.equals("azure") ? azure(c, l, moods[i]) : device(c, l, moods[i], dev);
+                    write(f, p);
+                }
+                out[i] = AudioTools.toFloat(p);
+            }
+        } finally {
+            if (dev[0] != null) dev[0].shutdown();
+        }
+        lastEngine = engine.equals("azure") ? "Azure" : "صوت الموبايل";
+        return out;
+    }
+
+    private static Pcm azure(Context c, String text, int mood) throws Exception {
+        String key = Prefs.s(c, Prefs.AZ_KEY);
+        if (key.isEmpty()) throw new Exception("حط مفتاح Azure Speech في الإعدادات.");
+        String region = Prefs.s(c, Prefs.AZ_REGION).toLowerCase().replaceAll("\\s+", "");
+        String voice = Prefs.s(c, Prefs.AZ_VOICE);
+        String lang = voice.length() >= 5 ? voice.substring(0, 5) : "ar-EG";
+        String rate = mood == GOAL ? "+12%" : mood == HYPE ? "+8%" : "0%";
+        String pitch = mood == GOAL ? "+12%" : mood == HYPE ? "+5%" : "0%";
+        String vol = mood == GOAL ? "loud" : "medium";
+        String ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='" + lang + "'>"
+                + "<voice name='" + voice + "'><prosody rate='" + rate + "' pitch='" + pitch + "' volume='" + vol + "'>"
+                + esc(text) + "</prosody></voice></speak>";
+        Map<String, String> h = new HashMap<>();
+        h.put("Ocp-Apim-Subscription-Key", key);
+        h.put("Content-Type", "application/ssml+xml");
+        h.put("X-Microsoft-OutputFormat", "raw-24khz-16bit-mono-pcm");
+        h.put("User-Agent", "Kora");
+        byte[] raw = Net.post("https://" + region + ".tts.speech.microsoft.com/cognitiveservices/v1", h,
+                ssml.getBytes(StandardCharsets.UTF_8));
+        return decode(raw, 24000);
+    }
+
+    private static String esc(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;");
+    }
+
+    /** Android's own text-to-speech engine (offline, unlimited). */
+    private static Pcm device(Context c, String text, int mood, TextToSpeech[] holder) throws Exception {
+        if (holder[0] == null) {
+            CountDownLatch ready = new CountDownLatch(1);
+            int[] status = {TextToSpeech.ERROR};
+            TextToSpeech t = new TextToSpeech(c.getApplicationContext(), s -> { status[0] = s; ready.countDown(); });
+            if (!ready.await(15, TimeUnit.SECONDS) || status[0] != TextToSpeech.SUCCESS) {
+                t.shutdown();
+                throw new Exception("صوت الموبايل مش شغال. ثبّت \"Speech Services by Google\" من المتجر.");
+            }
+            Locale loc = Prefs.egyptian(c) ? new Locale("ar", "EG") : new Locale("ar");
+            int r = t.setLanguage(loc);
+            if (r < 0) r = t.setLanguage(new Locale("ar"));
+            if (r < 0) {
+                t.shutdown();
+                throw new Exception("مفيش صوت عربي على الموبايل. من الإعدادات ← تحويل النص إلى كلام ← نزّل اللغة العربية.");
+            }
+            holder[0] = t;
+        }
+        TextToSpeech t = holder[0];
+        t.setSpeechRate(mood == GOAL ? 1.15f : mood == HYPE ? 1.08f : 1.0f);
+        t.setPitch(mood == GOAL ? 1.15f : mood == HYPE ? 1.05f : 1.0f);
+        File out = new File(c.getCacheDir(), "devtts.wav");
+        if (out.exists()) out.delete();
+        CountDownLatch done = new CountDownLatch(1);
+        boolean[] ok = {false};
+        t.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { }
+            @Override public void onDone(String id) { ok[0] = true; done.countDown(); }
+            @Override public void onError(String id) { done.countDown(); }
+        });
+        if (t.synthesizeToFile(text, new Bundle(), out, "k" + System.nanoTime()) != TextToSpeech.SUCCESS)
+            throw new Exception("صوت الموبايل رفض الجملة.");
+        if (!done.await(60, TimeUnit.SECONDS) || !ok[0] || !out.exists())
+            throw new Exception("صوت الموبايل ما خلصش التسجيل.");
+        byte[] data;
+        try (FileInputStream in = new FileInputStream(out)) { data = Net.readAll(in); }
+        out.delete();
+        return decode(data, 22050);
+    }
+
+    // ------------------------------------------------------------------ audio + cache
+
     static Pcm decode(byte[] d, int defaultRate) throws Exception {
         if (d.length > 44 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F') {
             ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
@@ -159,6 +332,12 @@ final class Tts {
         return new Pcm(out, defaultRate);
     }
 
+    private static File cacheFile(Context c, String id) {
+        File dir = new File(c.getCacheDir(), "tts");
+        dir.mkdirs();
+        return new File(dir, Util.sha1(id) + ".pcm");
+    }
+
     private static void write(File f, Pcm p) {
         try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(f)))) {
             o.writeInt(p.rate);
@@ -167,13 +346,15 @@ final class Tts {
         } catch (Exception ignored) { }
     }
 
-    private static Pcm read(File f) throws Exception {
+    private static Pcm readSafe(File f) {
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f)))) {
             int rate = in.readInt();
             int n = in.readInt();
             short[] s = new short[n];
             for (int i = 0; i < n; i++) s[i] = in.readShort();
             return new Pcm(s, rate);
+        } catch (Exception e) {
+            return null;
         }
     }
 }

@@ -109,6 +109,73 @@ final class AudioTools {
         return res;
     }
 
+    /**
+     * Cuts one recording of several lines (read with a pause between them) back into the lines.
+     * Picks, in order, the silences that best match where each line should end (by letter count), preferring long ones.
+     */
+    static float[][] splitLines(float[] x, java.util.List<String> lines) {
+        int n = lines.size();
+        float[][] out = new float[n][];
+        if (n == 1) { out[0] = x; return out; }
+        int win = SR / 100;   // 10 ms
+        float[] r = windowRms(x, win);
+        float thr = Math.max(0.004f, percentile(r, 0.9) * 0.07f);
+        int a = 0, b = r.length - 1;
+        while (a < r.length && r[a] < thr) a++;
+        while (b > a && r[b] < thr) b--;
+        double[] cum = new double[n + 1];
+        for (int i = 0; i < n; i++) cum[i + 1] = cum[i] + Math.max(1, lines.get(i).replaceAll("[\\s\\p{P}\\u064B-\\u0652]", "").length());
+        double span = Math.max(1, b - a);
+        double[] exp = new double[n - 1];
+        for (int k = 1; k < n; k++) exp[k - 1] = a + span * cum[k] / cum[n];
+        // silent stretches of at least 200 ms
+        java.util.List<int[]> cand = new java.util.ArrayList<>();   // {center window, length}
+        int i = a;
+        while (i <= b) {
+            if (r[i] < thr) {
+                int j = i;
+                while (j <= b && r[j] < thr) j++;
+                if (j - i >= 20) cand.add(new int[]{(i + j) / 2, j - i});
+                i = j;
+            } else i++;
+        }
+        int m = n - 1, C = cand.size();
+        int[] cuts = new int[m];
+        if (C >= m) {
+            double[][] dp = new double[m][C];
+            int[][] from = new int[m][C];
+            for (int k = 0; k < m; k++) for (int c = 0; c < C; c++) {
+                double cost = Math.abs(cand.get(c)[0] - exp[k]) / span * 6 - Math.min(cand.get(c)[1], 120) / 120.0;
+                if (k == 0) { dp[k][c] = c <= C - m ? cost : 1e18; from[k][c] = -1; continue; }
+                double best = 1e18;
+                int bi = -1;
+                for (int pc = k - 1; pc < c; pc++) if (dp[k - 1][pc] < best) { best = dp[k - 1][pc]; bi = pc; }
+                dp[k][c] = bi < 0 ? 1e18 : best + cost;
+                from[k][c] = bi;
+            }
+            int bc = -1;
+            double best = 1e18;
+            for (int c = m - 1; c < C; c++) if (dp[m - 1][c] < best) { best = dp[m - 1][c]; bc = c; }
+            if (bc >= 0 && best < 1e17) {
+                for (int k = m - 1; k >= 0; k--) { cuts[k] = cand.get(bc)[0] * win; bc = from[k][bc]; }
+            } else C = -1;
+        }
+        if (C < m) {
+            for (int k = 0; k < m; k++) {
+                int t = (int) (exp[k] * win);
+                cuts[k] = nearestPause(x, t - (int) (span * win * 0.06), t + (int) (span * win * 0.06), t);
+            }
+            java.util.Arrays.sort(cuts);
+        }
+        int prev = 0;
+        for (int k = 0; k < n; k++) {
+            int end = k < m ? Math.max(prev + 1, Math.min(x.length, cuts[k])) : x.length;
+            out[k] = java.util.Arrays.copyOfRange(x, prev, end);
+            prev = end;
+        }
+        return out;
+    }
+
     /** Same loudness for every clip, so the intro, verses and meaning sound like one recording. */
     static void normalize(float[] x) {
         double s = 0;

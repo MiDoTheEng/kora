@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
         if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
             String t = i.getStringExtra(Intent.EXTRA_TEXT);
             if (t != null && !t.trim().isEmpty()) {
+                if (Ai.link(t) != null) Prefs.put(this, Prefs.SECTION, "goal");   // a shared video link = a goal
                 Prefs.put(this, Prefs.DRAFT_PREFIX + Prefs.s(this, Prefs.SECTION), t);
                 return true;
             }
@@ -169,8 +170,8 @@ public class MainActivity extends Activity {
                 hint = "مثال: نجوم كأس العالم 2010، لاعبين عرب في أوروبا… (اختياري)";
                 break;
             default:
-                about = "اكتب الهدف: اللاعب والماتش والسنة. كورة بيدوّر على تفاصيل الهجمة ويرسمها لعيبة على ملعب، بكاميرا وتعليق وجمهور — من غير ولا لقطة من الماتش.";
-                hint = "مثال: هدف أجويرو في كوينز بارك رينجرز 2012\nأو: هدف صلاح في توتنهام نهائي الأبطال 2019";
+                about = "سيب كورة يختار الهدف بنفسه، أو الصق لينك يوتيوب للجون (أو شيّره من يوتيوب لكورة) — هيتفرّج عليه ويرسم الهجمة لعيبة على ملعب، بكاميرا وتعليق وجمهور، من غير ولا لقطة من الفيديو.";
+                hint = "الصق لينك الجون هنا…\nأو اكتب: هدف صلاح في توتنهام 2019\nأو سيبه فاضي وكورة يختار";
         }
         col.addView(label(about, 14, MUTE));
         gap(col, 10);
@@ -211,10 +212,17 @@ public class MainActivity extends Activity {
         col.addView(ideas);
         col.addView(ideasBox);
         gap(col, 10);
-        col.addView(btn("جهّز السكريبت", true, v -> {
+        if (sec.equals("goal")) {
+            LinearLayout auto = row();
+            auto.addView(weight(btn("هدف من آخر جولة\nفي البريميرليج", false, v -> plan("goal", Ai.RECENT))));
+            gapH(auto, 8);
+            auto.addView(weight(btn("هدف تاريخي\nمشهور", false, v -> plan("goal", Ai.CLASSIC))));
+            col.addView(auto);
+            gap(col, 8);
+        }
+        col.addView(btn(sec.equals("goal") ? "حوّل الهدف لفيديو" : "جهّز السكريبت", true, v -> {
             String q = in.getText().toString().trim();
             Prefs.put(this, Prefs.DRAFT_PREFIX + sec, q);
-            if (q.isEmpty() && !sec.equals("quiz")) { toast("اكتب طلبك الأول"); return; }
             plan(sec, q);
         }));
         gap(col, 18);
@@ -256,12 +264,35 @@ public class MainActivity extends Activity {
 
     // ================================================================== plan + review
 
+    /** Goals already made (and the one on screen), so Kora's own picks never repeat. */
+    private List<String> madeGoals() {
+        List<String> out = new ArrayList<>();
+        JSONArray h = Producer.history(this);
+        for (int i = h.length() - 1; i >= 0 && out.size() < 40; i--) {
+            JSONObject e = h.optJSONObject(i);
+            JSONObject sc = e == null ? null : e.optJSONObject("script");
+            if (sc != null && "goal".equals(sc.optString("kind"))) out.add(goalName(sc.optJSONObject("data")));
+        }
+        if (script != null && "goal".equals(script.kind)) out.add(goalName(script.data));
+        return out;
+    }
+
+    private static String goalName(JSONObject d) {
+        if (d == null) return "";
+        JSONObject h = d.optJSONObject("home"), a = d.optJSONObject("away");
+        return d.optString("scorer") + " (" + (h == null ? "" : h.optString("name")) + " - " + (a == null ? "" : a.optString("name"))
+                + ", " + d.optString("date") + ")";
+    }
+
     private void plan(String sec, String q) {
-        showBusy(sec.equals("goal") ? "بدوّر على الهدف ومشوار الهجمة…" : sec.equals("stats") ? "بجمع الأرقام من المصادر…" : "بحضّر الأسئلة…");
+        List<String> avoid = sec.equals("goal") && (q.isEmpty() || q.startsWith("::")) ? madeGoals() : null;
+        if (sec.equals("goal") && Ai.youtube(q) != null) showBusy("بتفرّج على الجون وبرسم الهجمة…");
+        else if (sec.equals("goal") && (q.isEmpty() || q.startsWith("::"))) showBusy("بختارلك هدف حلو…");
+        else showBusy(sec.equals("goal") ? "بدوّر على الهدف ومشوار الهجمة…" : sec.equals("stats") ? "بجمع الأرقام من المصادر…" : "بحضّر الأسئلة…");
         String qt = Prefs.s(this, Prefs.QUIZ_TYPE);
         ex.submit(() -> {
             try {
-                Ai.Answer a = sec.equals("goal") ? Ai.goal(this, q) : sec.equals("stats") ? Ai.stats(this, q) : Ai.quiz(this, qt, q);
+                Ai.Answer a = sec.equals("goal") ? Ai.goal(this, q, avoid) : sec.equals("stats") ? Ai.stats(this, q) : Ai.quiz(this, qt, q);
                 Script s = Script.build(sec, qt, q, a);
                 ui.post(() -> { script = s; showReview(); });
             } catch (Throwable e) {

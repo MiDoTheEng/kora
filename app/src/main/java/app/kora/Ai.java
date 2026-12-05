@@ -42,10 +42,52 @@ final class Ai {
 
     // ------------------------------------------------------------------ prompts
 
-    static Answer goal(Context c, String query) throws Exception {
+    static final String RECENT = "::recent", CLASSIC = "::classic";
+
+    /** A YouTube link Gemini can watch directly (watch, youtu.be, shorts), normalised; or null. */
+    static String youtube(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\\.be/)([A-Za-z0-9_-]{11})")
+                .matcher(text == null ? "" : text);
+        return m.find() ? "https://www.youtube.com/watch?v=" + m.group(1) : null;
+    }
+
+    static String link(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://\\S+").matcher(text == null ? "" : text);
+        return m.find() ? m.group() : null;
+    }
+
+    /**
+     * @param query what the user typed: a description, a link (YouTube is watched directly), or empty / RECENT /
+     *              CLASSIC to let Kora choose the goal itself
+     * @param avoid goals already made, so a surprise pick is never repeated
+     */
+    static Answer goal(Context c, String query, List<String> avoid) throws Exception {
+        String yt = youtube(query), url = link(query);
+        String ask;
+        if (yt != null) {
+            ask = "The attached YouTube video shows the goal (the user's link: " + yt + "; extra words from the user: \""
+                + query.replace(url == null ? "" : url, "").trim() + "\"). Watch it to identify the match and to follow the "
+                + "build-up exactly: who touched the ball, in what order, and where on the pitch. Use the video only as a "
+                + "reference for the facts; confirm names, date and score with Google Search.";
+        } else if (url != null) {
+            ask = "The user shared a link to a goal: " + url + " (extra words: \"" + query.replace(url, "").trim()
+                + "\"). Identify which goal it is (search the link and its title), then find its build-up.";
+        } else if (query.trim().isEmpty() || query.equals(CLASSIC)) {
+            ask = "Choose the goal yourself: one famous, much-loved goal (any era; Premier League, Champions League, "
+                + "World Cup, Arab players like Salah are great) with a beautiful build-up of 3+ touches that fans remember. "
+                + "Vary clubs and eras.";
+        } else if (query.equals(RECENT)) {
+            ask = "Choose the goal yourself: the best team goal (nice build-up, 3+ touches) from the most recent Premier League "
+                + "matchweek (today is " + today() + "). Search the latest results and match reports to find it.";
+        } else {
+            ask = "The user asked for: \"" + query + "\". Find the exact goal.";
+        }
+        if (avoid != null && !avoid.isEmpty())
+            ask += " Do NOT choose any of these goals, already made: " + String.join(" | ", avoid) + ".";
         String p = "You prepare an original animated tactical RECREATION of a real football goal for a YouTube Short "
-          + "(dots on a drawn pitch, our own commentary — no match footage). The user asked for: \"" + query + "\".\n"
-          + "Find the exact goal (search for match reports and descriptions of the build-up). "
+          + "(dots on a drawn pitch, our own commentary — no match footage is shown). " + ask + "\n"
+          + "Search match reports and descriptions of the build-up. "
           + "Describe the build-up from the moment the scoring team wins/starts the move, as 3 to 7 steps.\n"
           + "Coordinates: the pitch is 105 x 68 meters. x goes from 0 (the scoring team's own goal line) to 105 "
           + "(the goal they score in). y goes from 0 (left touchline, as seen by the attacking team) to 68 (right touchline). "
@@ -67,12 +109,16 @@ final class Ai {
           + "\"fact_say\": an interesting true fact about this goal or what it meant, max 25 words.\n"
           + "\"question\": a short question to the viewers to answer in the comments (Arabic, max 12 words).\n"
           + voiceRule(c) + COMMON;
-        return ask(c, p);
+        return ask(c, p, yt);
     }
 
     static Answer stats(Context c, String query) throws Exception {
-        String p = "You prepare an original animated football infographic YouTube Short in Arabic. Topic from the user: \""
-          + query + "\".\nChoose the best \"kind\":\n"
+        String topic = query.trim().isEmpty()
+                ? "choose it yourself: a football statistics topic people are talking about this week (today is " + today()
+                  + "), e.g. Premier League scorers, Salah, Champions League, records"
+                : query.trim();
+        String p = "You prepare an original animated football infographic YouTube Short in Arabic. Topic: \""
+          + topic + "\".\nChoose the best \"kind\":\n"
           + "- \"ranking\": a top list (3 to 5 items).\n"
           + "- \"versus\": two players or teams compared on 4 to 6 numbers.\n"
           + "- \"numbers\": 3 to 4 striking numbers about one subject.\n"
@@ -134,21 +180,41 @@ final class Ai {
         return ask(c, p);
     }
 
+    private static JSONArray parts(String prompt, String video) throws Exception {
+        JSONArray a = new JSONArray();
+        if (video != null) a.put(new JSONObject().put("file_data", new JSONObject().put("file_uri", video)));
+        a.put(new JSONObject().put("text", prompt));
+        return a;
+    }
+
     static String today() {
         return new java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.US).format(new java.util.Date());
     }
 
     // ------------------------------------------------------------------ call
 
-    static Answer ask(Context c, String prompt) throws Exception {
+    static Answer ask(Context c, String prompt) throws Exception { return ask(c, prompt, null); }
+
+    /** @param video a public YouTube URL for Gemini to watch, or null */
+    static Answer ask(Context c, String prompt, String video) throws Exception {
+        try {
+            return askOnce(c, prompt, video, true);
+        } catch (Net.HttpError e) {
+            // some models refuse video + search together: watch the video without search
+            if (video == null || e.code != 400) throw e;
+            return askOnce(c, prompt, video, false);
+        }
+    }
+
+    private static Answer askOnce(Context c, String prompt, String video, boolean search) throws Exception {
         String key = Prefs.s(c, Prefs.GEM_KEY);
         if (key.isEmpty()) throw new Exception("Add your Gemini API key in Settings first (free from aistudio.google.com).");
         JSONObject req = new JSONObject()
             .put("contents", new JSONArray().put(new JSONObject()
                 .put("role", "user")
-                .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))))
-            .put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())))
+                .put("parts", parts(prompt, video))))
             .put("generationConfig", new JSONObject().put("temperature", 0.6));
+        if (search) req.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
 
         Map<String, String> h = new HashMap<>();
         h.put("Content-Type", "application/json; charset=utf-8");

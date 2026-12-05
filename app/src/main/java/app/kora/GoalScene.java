@@ -517,7 +517,16 @@ final class GoalScene extends Scene {
         placed = true;
     }
 
-    private static final class Dot { float x, y, sx, sy, scale; int fill, ring; String label, name; boolean hl; }
+    private static final class Dot {
+        float x, y, sx, sy, scale; int fill, ring; String label, name, key; boolean hl, gk, attacker;
+    }
+
+    /** Per-player animation state: last position, running phase, facing. */
+    private static final class Anim { float x = Float.NaN, y, phase, face = 1, speed; int skin, hair, hairStyle; }
+
+    private final HashMap<String, Anim> anims = new HashMap<>();
+    private static final int[] SKINS = {0xFFF1C27D, 0xFFE0AC69, 0xFFC68642, 0xFF8D5524, 0xFFFFDBAC, 0xFF6B4226};
+    private static final int[] HAIRS = {0xFF1B1B1B, 0xFF3B2414, 0xFF6B4423, 0xFFD9B26B, 0xFF0F0F0F, 0xFF8A4B2A};
 
     private void players(Canvas c, double t, float[] bp, int bi) {
         boolean replay = replayBeat >= 0 && bi >= replayBeat;
@@ -535,17 +544,22 @@ final class GoalScene extends Scene {
             d0.fill = i == 0 ? Draw.mix(def.color, 0xFF222222, 0.5f) : def.color;
             d0.ring = def.color2;
             d0.label = "";
+            d0.key = "d" + i;
+            d0.gk = i == 0;
             dots.add(d0);
         }
         for (int i = 0; i < 10 - Math.min(10, named.size()); i++) {
             Dot d0 = new Dot();
             d0.x = matePos[i][0]; d0.y = matePos[i][1];
             d0.fill = att.color; d0.ring = att.color2; d0.label = "";
+            d0.key = "m" + i;
+            d0.attacker = true;
             dots.add(d0);
         }
         Dot gk = new Dot();
         gk.x = 4; gk.y = PW / 2 + (bp[1] - PW / 2) * 0.1f;
         gk.fill = Draw.mix(att.color, 0xFF222222, 0.5f); gk.ring = att.color2; gk.label = "";
+        gk.key = "gk"; gk.gk = true; gk.attacker = true;
         dots.add(gk);
         for (String n : named) {
             float[] ps = posOf(n, t);
@@ -557,6 +571,8 @@ final class GoalScene extends Scene {
             for (Step x : steps) if (x.player.equals(n) && x.number > 0) num = x.number;
             d0.label = num > 0 ? String.valueOf(num) : "";
             d0.name = n;
+            d0.key = "n:" + n;
+            d0.attacker = true;
             d0.hl = n.equals(carrier) || n.equals(receiver);
             dots.add(d0);
         }
@@ -568,40 +584,56 @@ final class GoalScene extends Scene {
         dots.sort((a, bb) -> Float.compare(a.sy, bb.sy));   // far first
         float dim = replay ? 0.45f : 1f;
         float r0 = Math.min(34, Math.max(16, ppm(camX, camY) * 0.95f));
+        boolean scored = goalBeat >= 0 && t >= s.beats.get(goalBeat).start;
+        String scorerName = steps.isEmpty() ? "" : steps.get(steps.size() - 1).player;
         for (Dot d0 : dots) {
             float r = r0 * d0.scale * (d0.hl ? 1.18f : 1f);
-            if (d0.sy < -50 || d0.sy > H + 50 || d0.sx < -60 || d0.sx > W + 60) continue;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(Draw.alpha(0xFF000000, 0.35f * dim));
-            c.drawOval(d0.sx - r * 1.05f, d0.sy + r * 0.55f, d0.sx + r * 1.05f, d0.sy + r * 1.05f, p);
+            if (d0.sy < -50 || d0.sy > H + 300 || d0.sx < -100 || d0.sx > W + 100) continue;
+            // animation state
+            Anim an = anims.get(d0.key);
+            if (an == null) {
+                an = new Anim();
+                Random ar = new Random(d0.key.hashCode() * 31L + seed);
+                an.skin = SKINS[ar.nextInt(SKINS.length)];
+                an.hair = HAIRS[ar.nextInt(HAIRS.length)];
+                an.hairStyle = ar.nextInt(3);
+                an.phase = ar.nextFloat() * 6f;
+                anims.put(d0.key, an);
+            }
+            float v = 0;
+            if (!Float.isNaN(an.x)) {
+                float dx = d0.x - an.x, dy = d0.y - an.y;
+                v = (float) Math.hypot(dx, dy) * Producer.FPS;           // m/s
+                float[] a0 = scr(an.x, an.y), a1 = scr(d0.x, d0.y);
+                if (Math.abs(a1[0] - a0[0]) > 0.4f) an.face = a1[0] > a0[0] ? 1 : -1;
+            }
+            an.speed += (v - an.speed) * 0.3f;
+            an.phase += Math.min(9, an.speed) * 0.09f;
+            an.x = d0.x; an.y = d0.y;
+            // pose
+            int pose = 0;   // 0 run/stand, 1 kick, 2 celebrate, 3 keeper ready
+            if (d0.name != null) for (Step x : steps)
+                if (x.player.equals(d0.name) && t >= x.moveStart - 0.08 && t <= x.moveStart + 0.28) pose = 1;
+            if (scored && d0.attacker && !d0.gk && (scorerName.equals(d0.name) || d0.name == null)) pose = 2;
+            if (pose == 0 && d0.gk) pose = 3;
+            float fh = Math.max(64, Math.min(190, r * 4.4f));   // figure height in px
             if (d0.hl) {
                 float pulse = (float) (0.5 + 0.5 * Math.sin(t * 8));
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(5);
-                p.setColor(Draw.alpha(accent, 0.5f + 0.4f * pulse));
-                c.drawCircle(d0.sx, d0.sy, r * (1.45f + 0.15f * pulse), p);
+                p.setColor(Draw.alpha(accent, (0.5f + 0.4f * pulse) * dim));
+                c.drawOval(d0.sx - fh * 0.34f, d0.sy - fh * 0.08f, d0.sx + fh * 0.34f, d0.sy + fh * 0.08f, p);
                 p.setStyle(Paint.Style.FILL);
             }
-            p.setColor(Draw.alpha(d0.fill, dim));
-            c.drawCircle(d0.sx, d0.sy, r, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(2.5f, r * 0.16f));
-            p.setColor(Draw.alpha(d0.ring, dim));
-            c.drawCircle(d0.sx, d0.sy, r, p);
-            p.setStyle(Paint.Style.FILL);
-            if (!d0.label.isEmpty()) {
-                p.setTypeface(d.num);
-                p.setTextSize(r * 0.95f);
-                p.setColor(Draw.alpha(Draw.on(d0.fill, d0.ring), dim));
-                Draw.line(c, p, d0.label, d0.sx, d0.sy + r * 0.34f);
-            }
+            figure(c, d0.sx, d0.sy, fh, an, d0.fill, d0.ring, d0.label, pose, t, dim);
+            d0.scale = fh / (r0 * 4.4f);   // so name tags sit above the head
         }
         // name tags for the players involved right now
         for (Dot d0 : dots) {
             if (d0.name == null || !d0.hl || replay) continue;
-            float r = r0 * d0.scale * 1.18f;
+            float fh = r0 * d0.scale * 4.4f;
             float tw = Math.min(560, 70 + d0.name.length() * 22);
-            float ty = d0.sy - r - 46;
+            float ty = d0.sy - fh - 40;
             float nx = cl(d0.sx, tw / 2 + 10, W - tw / 2 - 10);
             Draw.pill(c, p, nx, ty, tw, 58, 0xE6000000);
             p.setColor(accent);
@@ -828,6 +860,133 @@ final class GoalScene extends Scene {
         p.setStrokeWidth(9);
         p.setColor(Draw.alpha(0xFF000000, a));
         c.drawPath(burst, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /**
+     * A cartoon footballer standing on (x, y): boots, socks, shorts, shirt with number, arms, head and hair.
+     * Legs and arms swing with the running speed; poses for kicking, celebrating and the keeper.
+     */
+    private void figure(Canvas c, float x, float y, float h, Anim an, int shirt, int trim, String number, int pose,
+                        double t, float dim) {
+        float f = an.face;
+        float sw = (float) Math.sin(an.phase) * Math.min(1f, an.speed / 3.5f);   // stride
+        float hipY = y - h * 0.46f, shY = y - h * 0.78f, headY = y - h * 0.88f;
+        float leg = h * 0.46f, lw = h * 0.085f;
+        int outline = Draw.alpha(0xFF101010, dim);
+        int shorts = Draw.lum(trim) > 0.85 && Draw.lum(shirt) > 0.7 ? 0xFF1A1A1A : trim;
+        int socks = shirt;
+        // shadow
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Draw.alpha(0xFF000000, 0.32f * dim));
+        c.drawOval(x - h * 0.24f, y - h * 0.045f, x + h * 0.24f, y + h * 0.045f, p);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        // legs: back one first
+        float a1, a2;   // leg angles (rad, + = forward)
+        if (pose == 1) { a1 = -0.35f; a2 = 1.15f; }
+        else if (pose == 2) { a1 = 0.25f * sw - 0.1f; a2 = -0.25f * sw + 0.1f; }
+        else if (pose == 3) { a1 = -0.28f; a2 = 0.28f; }
+        else { a1 = 0.5f * sw; a2 = -0.5f * sw; }
+        leg(c, x - f * h * 0.045f, hipY, leg, lw, a2, f, socks, an.skin, dim, outline, true);
+        leg(c, x + f * h * 0.045f, hipY, leg, lw, a1, f, socks, an.skin, dim, outline, false);
+        // back arm
+        float arm = h * 0.3f, aw = h * 0.065f;
+        float b1, b2;
+        if (pose == 2) { b1 = 2.7f; b2 = -2.7f; }
+        else if (pose == 3) { b1 = 1.2f; b2 = -1.2f; }
+        else if (pose == 1) { b1 = 1.0f; b2 = -0.9f; }
+        else { b1 = -0.7f * sw; b2 = 0.7f * sw; }
+        arm(c, x - f * h * 0.12f, shY + h * 0.03f, arm, aw, b2, f, shirt, an.skin, dim, outline);
+        // shorts
+        p.setStyle(Paint.Style.FILL);
+        RectF sh = new RectF(x - h * 0.14f, hipY - h * 0.06f, x + h * 0.14f, hipY + h * 0.1f);
+        p.setColor(Draw.alpha(shorts, dim));
+        c.drawRoundRect(sh, h * 0.03f, h * 0.03f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.5f, h * 0.012f));
+        p.setColor(outline);
+        c.drawRoundRect(sh, h * 0.03f, h * 0.03f, p);
+        // torso (shirt)
+        p.setStyle(Paint.Style.FILL);
+        RectF tor = new RectF(x - h * 0.15f, shY, x + h * 0.15f, hipY + h * 0.01f);
+        p.setColor(Draw.alpha(shirt, dim));
+        c.drawRoundRect(tor, h * 0.06f, h * 0.06f, p);
+        p.setColor(Draw.alpha(0x33000000, dim));
+        c.drawRect(x + f * h * 0.05f, shY + h * 0.03f, x + f * h * 0.15f, hipY, p);   // shading on one side
+        p.setColor(Draw.alpha(trim, dim));
+        c.drawRect(x - h * 0.15f, hipY - h * 0.035f, x + h * 0.15f, hipY + h * 0.005f, p);   // hem
+        p.setStyle(Paint.Style.STROKE);
+        p.setColor(outline);
+        c.drawRoundRect(tor, h * 0.06f, h * 0.06f, p);
+        p.setStyle(Paint.Style.FILL);
+        if (number != null && !number.isEmpty() && h > 80) {
+            p.setTypeface(d.num);
+            p.setTextSize(h * 0.15f);
+            p.setColor(Draw.alpha(Draw.on(shirt, trim), dim));
+            Draw.line(c, p, number, x, shY + h * 0.2f);
+        }
+        // neck + head
+        p.setColor(Draw.alpha(an.skin, dim));
+        c.drawRect(x - h * 0.03f, headY + h * 0.04f, x + h * 0.03f, shY + h * 0.02f, p);
+        float hr = h * 0.098f;
+        c.drawCircle(x, headY, hr, p);
+        // hair
+        p.setColor(Draw.alpha(an.hair, dim));
+        if (an.hairStyle == 0) c.drawArc(new RectF(x - hr * 1.05f, headY - hr * 1.1f, x + hr * 1.05f, headY + hr * 0.9f), 180, 180, true, p);
+        else if (an.hairStyle == 1) {
+            c.drawArc(new RectF(x - hr * 1.05f, headY - hr * 1.15f, x + hr * 1.05f, headY + hr), 160, 220, true, p);
+            c.drawCircle(x - f * hr * 0.75f, headY + hr * 0.1f, hr * 0.45f, p);
+        } else c.drawArc(new RectF(x - hr, headY - hr * 1.3f, x + hr, headY + hr * 0.4f), 190, 160, true, p);
+        // eye (looking where he runs)
+        p.setColor(Draw.alpha(0xFF101010, dim));
+        c.drawCircle(x + f * hr * 0.45f, headY + hr * 0.1f, Math.max(1.5f, hr * 0.14f), p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.5f, h * 0.012f));
+        p.setColor(outline);
+        c.drawCircle(x, headY, hr, p);
+        p.setStyle(Paint.Style.FILL);
+        // front arm
+        arm(c, x + f * h * 0.12f, shY + h * 0.03f, arm, aw, b1, f, shirt, an.skin, dim, outline);
+    }
+
+    private void leg(Canvas c, float hx, float hy, float len, float w, float ang, float f, int sock, int skin, float dim,
+                     int outline, boolean back) {
+        // thigh then shin (knee bends backwards when the leg swings back)
+        float kneeA = ang, shinA = ang - Math.max(0, -ang) * 1.1f - 0.05f;
+        float kx = hx + f * (float) Math.sin(kneeA) * len * 0.5f, ky = hy + (float) Math.cos(kneeA) * len * 0.5f;
+        float fx = kx + f * (float) Math.sin(shinA) * len * 0.5f, fy = ky + (float) Math.cos(shinA) * len * 0.5f;
+        int skinLeg = skin;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w + Math.max(2, w * 0.25f));
+        p.setColor(outline);
+        c.drawLine(hx, hy, kx, ky, p);
+        c.drawLine(kx, ky, fx, fy, p);
+        p.setStrokeWidth(w);
+        p.setColor(Draw.alpha(back ? Draw.mix(skinLeg, 0xFF000000, 0.15f) : skinLeg, dim));
+        c.drawLine(hx, hy, kx, ky, p);
+        p.setColor(Draw.alpha(back ? Draw.mix(sock, 0xFF000000, 0.2f) : sock, dim));
+        c.drawLine(kx, ky, fx, fy, p);
+        // boot
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Draw.alpha(0xFF151515, dim));
+        c.drawOval(fx - w * 0.7f + f * w * 0.4f, fy - w * 0.45f, fx + w * 0.7f + f * w * 0.4f, fy + w * 0.45f, p);
+    }
+
+    private void arm(Canvas c, float sx, float sy, float len, float w, float ang, float f, int sleeve, int skin, float dim,
+                     int outline) {
+        float ex = sx + f * (float) Math.sin(ang) * len * 0.5f, ey = sy + (float) Math.cos(ang) * len * 0.5f;
+        float hx = ex + f * (float) Math.sin(ang * 0.8f + 0.25f) * len * 0.5f, hy = ey + (float) Math.cos(ang * 0.8f + 0.25f) * len * 0.5f;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(w + Math.max(2, w * 0.25f));
+        p.setColor(outline);
+        c.drawLine(sx, sy, ex, ey, p);
+        c.drawLine(ex, ey, hx, hy, p);
+        p.setStrokeWidth(w);
+        p.setColor(Draw.alpha(sleeve, dim));
+        c.drawLine(sx, sy, ex, ey, p);
+        p.setColor(Draw.alpha(skin, dim));
+        c.drawLine(ex, ey, hx, hy, p);
         p.setStyle(Paint.Style.FILL);
     }
 

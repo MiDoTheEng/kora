@@ -208,20 +208,23 @@ final class Ai {
         java.util.Collections.shuffle(picks, r);
         String focus = picks.get(0) + "; " + picks.get(1) + "; " + picks.get(2);
         String what;
-        if (section.equals("goal")) what = "8 real football goals that would make great animated recreations, mostly from these themes: "
+        if (section.equals("goal")) what = "3 real football goals that would make great animated recreations, mostly from these themes: "
                 + focus + ". Mix well-known and less obvious ones; vary clubs, countries and eras. \"query\" must identify the goal "
                 + "precisely (scorer, match, competition, year).";
-        else if (section.equals("stats")) what = "8 football statistics topics for infographic Shorts (rankings, comparisons, striking numbers), "
+        else if (section.equals("stats")) what = "3 football statistics topics for infographic Shorts (rankings, comparisons, striking numbers), "
                 + "mostly from these themes: " + focus + (search(c) ? "; plus topics people talk about this week (today is " + today() + ")."
                 : ". Only topics whose numbers are settled history.");
-        else what = "8 football quiz topics Arab fans would enjoy, mostly from these themes: " + focus + ".";
+        else what = "3 football quiz topics Arab fans would enjoy, mostly from these themes: " + focus + ".";
         String p = "Suggest " + what;
         if (seen != null && !seen.isEmpty())
             p += " Do NOT repeat or rephrase any of these, already suggested before: " + String.join(" | ", seen) + ".";
         p += " JSON: {\"ideas\": [{\"label\": short Arabic label max 6 words, \"query\": the Arabic request to give the app}]}. "
            + "Return ONLY the JSON.";
-        return ask(c, p, null, 1.0);
+        fast = true;
+        try { return askOnce(c, p, null, false, 1.0); } finally { fast = false; }
     }
+
+    private static volatile boolean fast;
 
     private static JSONArray parts(String prompt, String video) throws Exception {
         JSONArray a = new JSONArray();
@@ -272,6 +275,7 @@ final class Ai {
         h.put("Content-Type", "application/json; charset=utf-8");
         h.put("x-goog-api-key", key);
         LinkedHashSet<String> models = new LinkedHashSet<>();
+        if (fast) models.add("gemini-flash-lite-latest");   // short lists: the quick model is enough
         models.add(Prefs.s(c, Prefs.GEM_TEXT_MODEL));
         models.add("gemini-flash-latest");
         models.add("gemini-flash-lite-latest");

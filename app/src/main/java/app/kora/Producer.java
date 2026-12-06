@@ -105,7 +105,7 @@ final class Producer {
         for (Script.Beat b : s.beats) {
             int at = (int) (b.start * AudioTools.SR);
             switch (b.sfx) {
-                case "whoosh": Sfx.add(fx, Sfx.whoosh(r), at - AudioTools.SR / 10, 0.5f); break;
+                case "whoosh": break;   // no swoosh on transitions (the user found it annoying)
                 case "ding": Sfx.add(fx, Sfx.ding(), at, 0.55f); break;
                 case "pop": Sfx.add(fx, Sfx.pop(), at, 0.5f); break;
                 case "kick": Sfx.add(fx, Sfx.kick(r), at + (int) (0.12 * AudioTools.SR), 0.55f); break;
@@ -123,7 +123,7 @@ final class Producer {
                 default:
             }
         }
-        if (anime) {   // whoosh on every cut-in, a rising charge before the special shot
+        if (anime) {   // a rising charge before the special shot
             int lastStep = -1;
             for (int i = 0; i < s.beats.size(); i++) if (s.beats.get(i).role.equals("step")) lastStep = i;
             for (int i = 0; i < s.beats.size(); i++) {
@@ -131,7 +131,6 @@ final class Producer {
                 if (!b.role.equals("step")) continue;
                 int at = (int) (b.start * AudioTools.SR);
                 if (i == lastStep) Sfx.add(fx, Sfx.riser(r, Math.max(0.6, b.end - b.start - 0.4)), at, 0.5f);
-                else Sfx.add(fx, Sfx.whoosh(r), at, 0.55f);
             }
         }
         float[] mix = new float[n];
